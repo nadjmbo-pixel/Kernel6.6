@@ -1,0 +1,90 @@
+name: NBKERNEL cloud build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_target:
+        description: "Build target"
+        required: true
+        type: choice
+        options:
+          - baseline
+        default: baseline
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nbkernel-cloud-build-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  kernel-build:
+    name: Build Linux 6.6 on GitHub-hosted runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout project instructions
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates ccache clang \
+            flex git libelf-dev libssl-dev lld llvm python3 python-is-python3 \
+            rsync unzip xz-utils zstd
+          clang --version
+          ld.lld --version
+          make --version
+
+      - name: Fetch Linux 6.6 rosemary kernel source
+        run: |
+          mkdir -p work/upstream
+          git clone --depth=1 --single-branch --branch main \
+            https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6.git \
+            work/upstream/kernel_xiaomi_mt6785-6.6
+          git -C work/upstream/kernel_xiaomi_mt6785-6.6 rev-parse HEAD \
+            | tee source-commit.txt
+          test -f work/upstream/kernel_xiaomi_mt6785-6.6/arch/arm64/configs/rosemary_66_defconfig
+
+      - name: Configure and compile baseline kernel
+        shell: bash
+        run: |
+          set -o pipefail
+          KERNEL_SRC="$GITHUB_WORKSPACE/work/upstream/kernel_xiaomi_mt6785-6.6"
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          {
+            echo "Runner: $(uname -a)"
+            echo "Build started: $(date -u +%FT%TZ)"
+            echo "Source commit: $(cat source-commit.txt)"
+            echo "Defconfig: rosemary_66_defconfig"
+            echo "Compiler: $(clang --version | head -n 1)"
+            make -C "$KERNEL_SRC" O="$OUT" ARCH=arm64 LLVM=1 rosemary_66_defconfig
+            make -C "$KERNEL_SRC" O="$OUT" ARCH=arm64 LLVM=1 -j2 Image.gz dtbs
+            echo "Build completed: $(date -u +%FT%TZ)"
+            sha256sum "$OUT/arch/arm64/boot/Image.gz"
+          } 2>&1 | tee build.log
+
+      - name: Upload build outputs and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nbkernel-linux-6.6-\${{ github.run_number }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            build.log
+            source-commit.txt
+            out/.config
+            out/arch/arm64/boot/Image*
+            out/arch/arm64/boot/dts/**/*.dtb
+            out/arch/arm64/boot/dts/**/*.dtbo
+
+      - name: Build status
+        if: always()
+        run: |
+          echo "This workflow builds on a GitHub-hosted cloud runner."
+          echo "A successful compile does not prove HyperOS compatibility or bootability."
+          echo "No phone connection, flashing, or partition writes are performed."
