@@ -17,8 +17,9 @@ Every module has **vermagic**:
 ```
 
 Every module contains a `__versions` section (modversions symbol CRCs) and a
-`.modinfo` section. Full per-module symbol lists are in
-`work/rom/pixeldrain/vendor_modules_inventory.json` (private workspace, not
+`.modinfo` section. No module contains the `~Module signature appended~`
+marker (all 11 inspected tails are unsigned). Full per-module symbol lists are
+in `work/rom/pixeldrain/vendor_modules_inventory.json` (private workspace, not
 committed).
 
 | Module | Size (B) | SHA-256 | Depends | License | `__versions` entries |

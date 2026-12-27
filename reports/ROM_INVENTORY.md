@@ -198,10 +198,13 @@ Ramdisk:
   - Entry: dt_size `50,448`, dt_offset `64`, id `0`, rev `0`
   - FDT SHA-256 `278566f972847449c1db20d01270c5c80c7521885f8a3beaea23a29bb3c90b44`
     — identical to the overlay FDT appended in the boot kernel section.
-- Base DTB strings identify MT6785/MT6359 platform nodes; overlay strings
-  include camera/display/touch/charging nodes. Compatibility of the 6.6
-  rebuilt `mt6785.dtb` and `rosemary.dtbo` against this stock base/overlay
-  layout has not been proven.
+- Base FDT root declares `model = "MT6785"` and
+  `compatible = "mediatek,MT6785"` (uppercase MT). Overlay FDT includes
+  touch/display/camera/charging fragments and is 50,448 bytes.
+- The 6.6 `device-modules` source instead declares
+  `compatible = "mediatek,mt6785"` (lowercase) and `rosemary.dtso` is 14,461
+  bytes. Compatibility of the 6.6 rebuilt `mt6785.dtb` and `rosemary.dtbo`
+  against this stock base/overlay layout has not been proven.
 
 ## 5. `super` dynamic partition metadata
 
@@ -224,7 +227,12 @@ Ramdisk:
 
 ## 6. `vbmeta` and AVB observations
 
-- `vbmeta.img`: AVB algorithm NONE, flags `3`, zero descriptors.
+- Reference `rosemary-device/BoardConfig.mk` declares `AB_OTA_UPDATER := true`,
+  `BOARD_USES_RECOVERY_AS_BOOT := true`, `BOARD_INCLUDE_DTB_IN_BOOTIMG := true`,
+  `BOARD_KERNEL_SEPARATED_DTBO := true`, and `BOARD_AVB_ENABLE := true` with
+  test-key settings for Lineage builds; these are build-tree declarations, not
+  proof of the phone's current AVB state.
+- Actual owner ROM `vbmeta.img`: AVB algorithm NONE, flags `3`, zero descriptors.
 - `vbmeta_system.img`: fingerprint
   `Xiaomi/missi/missi:13/TP1A.220624.014/V14.0.17.0.TFFMIXM:user/release-keys`,
   patch `2024-12-01`.
