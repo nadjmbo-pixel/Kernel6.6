@@ -1,5 +1,6 @@
 # Large ROMs, binaries, build output and local workspaces
-work/
+work/*
+!work/manifest.lock.md
 out/
 output/
 dist/

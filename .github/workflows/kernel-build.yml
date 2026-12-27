@@ -15,7 +15,7 @@ on:
         default: baseline
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: nbkernel-cloud-build-${{ github.ref }}
@@ -34,50 +34,102 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ca-certificates ccache clang \
-            flex git libelf-dev libssl-dev lld llvm python3 python-is-python3 \
-            rsync unzip xz-utils zstd
-          clang --version
-          ld.lld --version
-          make --version
+            bc bison build-essential ca-certificates ccache clang cpio \
+            device-tree-compiler dwarves flex git libelf-dev libssl-dev \
+            lld llvm python3 python-is-python3 rsync unzip xz-utils zip zstd
+          {
+            echo "Runner: $(uname -a)"
+            echo "CPU count: $(nproc)"
+            echo "Memory:"
+            free -h || true
+            echo "Disk:"
+            df -h / || true
+            echo "clang: $(clang --version | head -n 1)"
+            echo "ld.lld: $(ld.lld --version | head -n 1)"
+            echo "pahole: $(pahole --version 2>&1 | head -n 1 || true)"
+            echo "make: $(make --version | head -n 1)"
+          } | tee toolchain.txt
 
       - name: Clone all pinned-branch upstream repositories
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/clone-upstreams.sh
+          bash scripts/clone-upstreams.sh 2>&1 | tee clone.log
           mkdir -p work
           {
             echo "Build date: $(date -u +%FT%TZ)"
+            echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "Project commit: $GITHUB_SHA"
             for dir in work/upstream/*; do
               if [[ -d "$dir/.git" ]]; then
                 printf '%s %s\n' "$(basename "$dir")" "$(git -C "$dir" rev-parse HEAD)"
               fi
             done
+            echo
+            echo "KernelSU-Next gitlink expected by kernel tree:"
+            git -C work/upstream/kernel-6.6 ls-tree HEAD KernelSU-Next || true
+            echo
+            echo "Staged symlinks:"
+            for p in kernel_device_modules-6.6 mediatek_modules KernelSU-Next; do
+              readlink -f "work/upstream/kernel-6.6/$p" || true
+            done
           } | tee work/source-manifest.txt
           test -f work/upstream/kernel-6.6/arch/arm64/configs/rosemary_66_defconfig
+          test -f work/upstream/kernel-6.6/kernel_device_modules-6.6/Kconfig.ext
+          test -f work/upstream/kernel-6.6/mediatek_modules/connectivity/common/Kbuild
+          test -f work/upstream/kernel-6.6/KernelSU-Next/kernel/Kconfig
 
-      - name: Configure and compile baseline kernel
+      - name: Configure and compile kernel
+        id: compile
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           KERNEL_SRC="$GITHUB_WORKSPACE/work/upstream/kernel-6.6"
-          OUT="$GITHUB_WORKSPACE/out"
+          export OUT="$GITHUB_WORKSPACE/out"
+          export LOG="$OUT/build.log"
+          export JOBS="$(nproc)"
+          export CLANG_DIR="/usr/bin"
+          export GCC64_DIR="/nonexistent/gcc64"
+          export GCC32_DIR="/nonexistent/gcc32"
+          export KERNEL_NAME="NBKERNEL"
+          export CODENAME="rosemary"
+          export DEVICE_MODEL="Redmi Note 10S"
           mkdir -p "$OUT"
           {
-            echo "Runner: $(uname -a)"
             echo "Build started: $(date -u +%FT%TZ)"
             echo "Project commit: $GITHUB_SHA"
             echo "Kernel source commit: $(git -C "$KERNEL_SRC" rev-parse HEAD)"
             echo "Defconfig: rosemary_66_defconfig"
-            echo "Compiler: $(clang --version | head -n 1)"
-            make -C "$KERNEL_SRC" O="$OUT" ARCH=arm64 LLVM=1 rosemary_66_defconfig
-            make -C "$KERNEL_SRC" O="$OUT" ARCH=arm64 LLVM=1 -j2 Image.gz dtbs
-            test -s "$OUT/arch/arm64/boot/Image.gz"
-            echo "Build completed: $(date -u +%FT%TZ)"
-            sha256sum "$OUT/arch/arm64/boot/Image.gz"
-          } 2>&1 | tee build.log
+            echo "External device modules: $(git -C "$KERNEL_SRC/kernel_device_modules-6.6" rev-parse HEAD)"
+            echo "MediaTek modules: $(git -C "$KERNEL_SRC/mediatek_modules" rev-parse HEAD)"
+            echo "KernelSU-Next: $(git -C "$KERNEL_SRC/KernelSU-Next" rev-parse HEAD)"
+            echo "Command: bash $KERNEL_SRC/build.sh -c -k"
+          } | tee build-header.txt
+          set +e
+          (bash "$KERNEL_SRC/build.sh" -c -k) 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "$rc" > build-status.txt
+          echo "Build finished: $(date -u +%FT%TZ) (exit $rc)" | tee -a build.log
+          # Produce a deterministic artifact staging directory and hashes where possible.
+          mkdir -p artifacts
+          for f in \
+            "$OUT/arch/arm64/boot/Image.gz" \
+            "$OUT/arch/arm64/boot/Image" \
+            "$OUT/dtbo.img" \
+            "$OUT/Module.symvers" \
+            "$OUT/System.map" \
+            "$OUT/.config" \
+            "$OUT"/kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/*.dtb \
+            "$OUT"/kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/*.dtbo; do
+            if [[ -f "$f" ]]; then
+              cp -f "$f" artifacts/
+            fi
+          done
+          if compgen -G "artifacts/*" >/dev/null; then
+            (cd artifacts && sha256sum * | sort) | tee artifacts.sha256
+          fi
+          exit 0
 
       - name: Upload build outputs and logs
         if: always()
@@ -88,14 +140,50 @@ jobs:
           retention-days: 14
           path: |
             build.log
+            build-header.txt
+            build-status.txt
+            clone.log
+            toolchain.txt
+            artifacts.sha256
+            artifacts/
             work/source-manifest.txt
-            out/.config
-            out/arch/arm64/boot/Image*
-            out/arch/arm64/boot/dts/**/*.dtb
-            out/arch/arm64/boot/dts/**/*.dtbo
 
-      - name: Build status
+      - name: Publish results to ci-results branch
         if: always()
+        shell: bash
         run: |
+          set -euo pipefail
+          REPORT_DIR="$RUNNER_TEMP/ci-report"
+          rm -rf "$REPORT_DIR"
+          mkdir -p "$REPORT_DIR/latest"
+          for f in build.log build-header.txt build-status.txt clone.log toolchain.txt artifacts.sha256 work/source-manifest.txt; do
+            if [[ -f "$f" ]]; then
+              cp -f "$f" "$REPORT_DIR/latest/"
+            fi
+          done
+          if [[ -d artifacts ]]; then
+            cp -a artifacts "$REPORT_DIR/latest/"
+          fi
+          status="unknown"
+          [[ -f build-status.txt ]] && status="$(cat build-status.txt)"
+          git -C "$REPORT_DIR" init -q
+          git -C "$REPORT_DIR" config user.name "github-actions[bot]"
+          git -C "$REPORT_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$REPORT_DIR" add -A
+          git -C "$REPORT_DIR" commit -q -m "ci(run ${GITHUB_RUN_NUMBER}): exit ${status} ${GITHUB_SHA::12}"
+          # Bridge through the checked-out repository so the existing
+          # actions/checkout credentials handle the authenticated push.
+          git -C "$REPORT_DIR" push -q --force "file://${GITHUB_WORKSPACE}" HEAD:refs/heads/ci-results
+          git -C "$GITHUB_WORKSPACE" push -q --force origin refs/heads/ci-results:refs/heads/ci-results
+
+      - name: Enforce build result
+        if: always()
+        shell: bash
+        run: |
+          status="$(cat build-status.txt 2>/dev/null || echo 1)"
+          if [[ "$status" != "0" ]]; then
+            echo "Kernel build failed (exit $status). See build.log / ci-results branch."
+            exit 1
+          fi
           echo "Compilation result only; this does not prove HyperOS compatibility or bootability."
           echo "No phone connection, flashing, reboot, or partition writes are performed."
