@@ -2,9 +2,20 @@
 
 Private development workspace for investigating and building a Linux 6.6 kernel for **Xiaomi Redmi Note 10S (rosemary)**.
 
-> **Status: research / integration in progress. Not boot-verified.**
+> **Status: BLOCKED / NO-GO for flashing or packaging. Not boot-verified.**
 >
-> Do not flash any image or ZIP until the exact device ROM layout, boot image header, DTB/DTBO arrangement, vendor module requirements, AVB state, and recovery path have been verified.
+> Cloud compilation is being validated only on GitHub-hosted Actions runners.
+> Do not flash any image or ZIP until the exact device ROM layout, boot image
+> header, DTB/DTBO arrangement, vendor module requirements, AVB state, and
+> recovery path have been verified, and the owner explicitly approves a
+> separate device test.
+>
+> Evidence reports:
+> - [ROM inventory](reports/ROM_INVENTORY.md)
+> - [Vendor module / ABI report](reports/MODULE_ABI_REPORT.md)
+> - [Compatibility decision](reports/COMPATIBILITY_REPORT.md)
+> - [Cloud build report](reports/BUILD_REPORT.md)
+> - [Source manifest lock](work/manifest.lock.md)
 
 ## Target device
 - Device: Xiaomi Redmi Note 10S
@@ -22,9 +33,9 @@ Private development workspace for investigating and building a Linux 6.6 kernel 
 
 - Workflow: [NBKERNEL cloud build](.github/workflows/kernel-build.yml)
 - Start it from the repository's **Actions** tab → **NBKERNEL cloud build** → **Run workflow**.
-- The workflow clones the kernel source on an Ubuntu 24.04 GitHub-hosted runner, configures \`rosemary_66_defconfig\`, and attempts a baseline \`Image.gz\` + DTB build.
-- Logs and any produced outputs are uploaded as a workflow artifact.
-- This is a baseline source build only. It does not yet integrate the ROM's proprietary modules or prove compatibility/bootability.
+- The workflow clones the pinned kernel, device-module, MediaTek-module and KernelSU-Next trees on an Ubuntu 24.04 GitHub-hosted runner, applies the cloud compile-only no-DWARF/no-BTF override, compiles `Image.gz`, DTB and DTBO with system Clang/LLD, and runs static artifact checks.
+- A persistent `ccache` cache speeds subsequent runs; full logs, artifact hashes and validation results are uploaded as workflow artifacts and force-pushed to the `ci-results` branch.
+- This is a compile/format validation build only. It does not integrate or load the ROM's proprietary modules and does not prove compatibility or bootability; see the compatibility report for the current blockers.
 
 No build workflow connects to the phone, runs fastboot, flashes images, or writes device partitions.
 

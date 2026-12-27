@@ -2,20 +2,24 @@
 
 **Compilation is restricted to GitHub-hosted runners. No kernel or module
 compilation was run on the phone.** The only local operations were source,
-ROM, and report inspection/parsing.
+ROM, and report inspection/parsing, plus static inspection of downloaded
+build artifacts.
 
 ## 1. Status
 
 - Cloud workflow: `.github/workflows/kernel-build.yml`
 - Runner: `ubuntu-24.04` (GitHub-hosted; observed runner: 2 CPU, 7.7 GiB RAM,
-  Ubuntu Clang 18.1.3, LLD 18.1.3, pahole 1.25, GNU Make 4.3)
+  13 GiB free disk, Ubuntu Clang 18.1.3, LLD 18.1.3, pahole 1.25, GNU Make 4.3)
 - Trigger: push to `main`; first relevant project commit `1ecc41b`
   (`ci: stage MTK module trees and publish cloud build results`).
-- **Current status:** no successful compile artifact exists yet. Details of
-  each attempt and the latest run are recorded below; this report will be
-  updated only from actual `ci-results` outputs and job logs.
-- **No compilation success, artifact hash, or boot claim is made here until
-  `ci-results` is populated and artifacts are inspected.**
+- **Current compile status:** cloud compilation of `Image`, `Image.gz`,
+  DTBs and DTBOs **succeeded** in run `52167426421` (commit
+  `9f5c1a0902ab`), exit status `0`, build time `57m42s` with a cold ccache.
+  This is a compile/format result only. The ROM/vendor compatibility verdict
+  remains **BLOCKED / NO-GO for flashing or packaging**.
+- **Device status:** no device was contacted; nothing was flashed, booted, or
+  written to any partition. Bootability and ROM compatibility are **not**
+  proven by compilation.
 
 ### Attempt history (actual GitHub Actions runs)
 
@@ -24,7 +28,7 @@ ROM, and report inspection/parsing.
 | `52155220052` | `4cf9214c722` | failure | Early setup/workflow attempt, before MTK module tree staging was added; logs not retained in this workspace. |
 | `52157549692` | `1ecc41b612d6` | failure (runner terminated) | Job `161282631733` started `2026-12-27T19:09:58Z`; compiled the kernel and linked `vmlinux.o`, ran `MODPOST` and started `BTF .btf.vmlinux.bin.o` at `20:03:29Z`. The runner then sent a shutdown signal and exited with code 143 at `20:19:47Z` (~69m49s). No compiler error was reported; BTF generation did not finish. The job was killed before the upload/publish steps, so no artifact or `ci-results` snapshot was produced. |
 | `52163436220` | `4850ae99a8fc` | cancelled | Job `161309520323` started `20:19:52Z`; cancelled at `20:32:27Z` when the improved workflow was pushed with `cancel-in-progress: true`. Its always-steps ran and published a partial `ci-results` snapshot (build header/log only, no `build-status.txt`), confirming `ci-results` publishing works and recording the observed runner/toolchain. |
-| `52167426421` | `9f5c1a0902ab` | pending/in-progress | First run using the faster cached, no-DWARF/no-BTF compile-only workflow. Status must be filled from `ci-results` when complete. |
+| `52167426421` | `9f5c1a0902ab` | **success** | Job `161314452332` started `2026-12-27T20:32:37Z`; kernel build started `20:35:11Z` and finished `21:33:05Z` (`57m42s`, job wall time `1h00m46s`), exit `0`. `ci-results` updated at `21:33:39Z` (`ddc8e0d0d190`). No compiler/linker errors; `Image`, `Image.gz`, `System.map`, `.config`, `mt6785.dtb`, `rosemary.dtbo`, `dtbo.img` and other DTBs/DTBOs published. Post-job ccache save recorded a `148,742,233`-byte cache (`ccache-Linux-52167426421`). |
 
 ### Build-time changes made after the 70-minute runner termination
 
@@ -39,8 +43,8 @@ modifying upstream repositories:
   `MODULE_ALLOW_BTF_MISMATCH` disabled. This affects debug metadata only (not
   runtime drivers, LTO/CFI, or KSU); BTF/DWARF are not required for compile
   validation. The exact override list is printed into `build-header.txt`.
-- Persistent `ccache` cache (`~/.cache/ccache`, max 3 GiB) via
-  `actions/cache@v4`; `CLANG_DIR` points to wrapper scripts that invoke
+- Persistent `ccache` cache (`~/.cache/ccache`, max 3 GiB) via GitHub Actions
+  cache; `CLANG_DIR` points to wrapper scripts that invoke
   `ccache /usr/bin/clang` and `ccache /usr/bin/clang++`.
 - Deterministic `KBUILD_BUILD_TIMESTAMP` from the pinned kernel commit date,
   plus fixed build user/host, improving cache reuse and reproducibility.
@@ -48,6 +52,27 @@ modifying upstream repositories:
 - Documentation-only pushes (`reports/**`, `TODO.md`, `work/manifest.lock.md`,
   `*.md`) no longer trigger expensive kernel builds.
 - `ccache-stats.txt` is recorded with build logs/artifacts.
+
+### Post-run improvements being validated
+
+After run `52167426421`, the local workflow was updated (not yet pushed when
+this section was written) to:
+
+- Use `actions/cache/restore@v4` plus an explicit `actions/cache/save@v4`
+  step (`if: always()`) so the compiler cache is saved before validation and
+  publishing, using a key that includes `run_attempt` for rerun safety.
+- Run `scripts/verify-artifacts.py` in the workflow and publish
+  `validation.txt` / `validation-status.txt`.
+- Fail the job when static validation fails.
+
+The static verifier was tested locally against the exported `ci-results`
+artifacts from run `52167426421` and passed its format/config checks, with
+expected warnings for the stock-vs-6.6 DTS/DTBO differences (see below). The
+workflow's own validation step will be confirmed on the next cloud run.
+
+A cold-cache build now takes ~58 minutes; the saved `148.7 MB` ccache is
+expected to shorten follow-up cloud builds. No local compilation is used as a
+substitute for cloud execution.
 
 ## 2. Exact source inputs
 
@@ -62,7 +87,8 @@ See `work/manifest.lock.md`. Build inputs:
 
 Device/vendor reference repos (`rosemary-device`, `rosemary-vendor`) and
 AnyKernel3 are cloned for provenance/reference only; they are not inputs to
-kernel compilation or packaging in this run.
+kernel compilation or packaging in this run. `source-manifest.txt` in
+`ci-results` confirms all checked-out SHAs and staged symlinks.
 
 ## 3. Workflow commands and environment
 
@@ -81,14 +107,15 @@ Workflow file: `.github/workflows/kernel-build.yml`.
    - `kernel_device_modules-6.6 -> ../device-modules`
    - `mediatek_modules -> ../mediatek-modules`
    - `KernelSU-Next -> ../kernelsu-next`
-3. **Configure and compile** with system Ubuntu Clang (`CLANG_DIR=/usr/bin`,
+3. **Configure and compile** with system Ubuntu Clang (`CLANG_DIR` points to
+   ccache wrapper scripts wrapping `/usr/bin/clang` and `/usr/bin/clang++`;
    `GCC64_DIR`/`GCC32_DIR` set to nonexistent paths so `build.sh` selects
    full Clang/LLVM mode):
    ```bash
    export OUT="$GITHUB_WORKSPACE/out"
    export LOG="$OUT/build.log"
    export JOBS="$(nproc)"
-   export CLANG_DIR="/usr/bin"
+   export CLANG_DIR="$GITHUB_WORKSPACE/.toolchain-bin"
    export GCC64_DIR="/nonexistent/gcc64"
    export GCC32_DIR="/nonexistent/gcc32"
    export KERNEL_NAME="NBKERNEL"
@@ -114,18 +141,22 @@ Workflow file: `.github/workflows/kernel-build.yml`.
    contains `build.log`, `build-header.txt`, `build-status.txt`, `clone.log`,
    `toolchain.txt`, `artifacts.sha256`, `work/source-manifest.txt`, and
    `artifacts/`.
-7. **Enforce build result**: job fails if `build-status.txt` is not `0`.
+7. **Enforce build result**: job fails if `build-status.txt` is not `0`, and
+   in the updated workflow also if static artifact validation fails.
 
-## 4. Target kernel configuration (from `rosemary_66_defconfig`)
+## 4. Target kernel configuration (from rosemary_66_defconfig)
 
 - `CONFIG_KSU=y`; `drivers/Kconfig` sources `drivers/kernelsu/Kconfig`;
   `drivers/Makefile` builds `kernelsu/` via symlink to pinned KernelSU-Next.
 - `CONFIG_LTO_CLANG_THIN=y`, `CONFIG_CFI_CLANG=y` (not permissive),
-  `CONFIG_SHADOW_CALL_STACK=y`, `CONFIG_DEBUG_INFO_BTF=y`,
-  `CONFIG_MODULE_ALLOW_BTF_MISMATCH=y`.
-- `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG=y`,
-  `CONFIG_MODULE_SIG_PROTECT=y`; zero `=m` options (all enabled drivers
-  built-in).
+  `CONFIG_SHADOW_CALL_STACK=y`.
+- Cloud compile override: `CONFIG_DEBUG_INFO_NONE=y`; no
+  `CONFIG_DEBUG_INFO_BTF`; `DEBUG_INFO_DWARF5`, `DEBUG_INFO_COMPRESSED_ZSTD`
+  and `MODULE_ALLOW_BTF_MISMATCH` disabled.
+- `CONFIG_MODULES=y`, `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG=y`,
+  `CONFIG_MODULE_SIG_ALL=y`, `CONFIG_MODULE_SIG_PROTECT=y`,
+  `CONFIG_MODULE_SIG_FORCE` not set; zero `=m` options in the built `.config`
+  (all enabled drivers built-in).
 - MTK connectivity built-in via `CONFIG_WLAN_DRV_BUILD_IN=y`,
   `CONFIG_MTK_COMBO=y`, `CONFIG_MTK_COMBO_CHIP_CONSYS_6785=y`,
   Wi-Fi/BT/GPS/FM symbols; built-in FPSGO v3 (`CONFIG_MTK_FPSGO_V3=y`);
@@ -133,21 +164,108 @@ Workflow file: `.github/workflows/kernel-build.yml`.
 - Device modules integrated via `CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y` and
   `KCONFIG_EXT_PREFIX=kernel_device_modules-6.6/`.
 
-## 5. Result fields to be filled from `ci-results`
+## 5. Actual run 52167426421 result
 
-- Runner `toolchain.txt` exact clang/ld.lld/pahole/make versions and kernel
-  builder string.
-- `build-status.txt` exit code and `build-header.txt` timestamps.
-- `build.log` analysis for warnings/errors and generated config validation.
-- SHA-256 and sizes for `Image.gz`, `Image`, `mt6785.dtb`, `rosemary.dtbo`,
-  `dtbo.img`, `Module.symvers`, `System.map`, `.config`.
-- Static checks on the produced DTB/DTBO (FDT magic, DT table layout, model/
-  compatible strings) and whether any `.ko` files were produced (expected: none).
-- Any compile fixes applied in follow-up commits, with rerun artifacts.
+### 5.1 Build and toolchain
+
+- `build-header.txt`: build started `2026-12-27T20:35:11Z`; project commit
+  `9f5c1a0902abd517a6a781221879a7bbf4eb1c81`; kernel source commit
+  `2e2a4183fe1a63d1fd0f714d0f830cb951de5010`; command
+  `bash /home/runner/work/Kernel6.6/Kernel6.6/work/upstream/kernel-6.6/build.sh -c -k`;
+  `KBUILD_BUILD_TIMESTAMP=2026-12-27T22:11:39+07:00`.
+- Toolchain: Ubuntu `clang 18.1.3 (1ubuntu1)`, `Ubuntu LLD 18.1.3`,
+  `pahole v1.25`, GNU Make 4.3; runner 2 CPU, 7.7 GiB RAM.
+- `build.log`: no compiler/linker errors, no `No rule to make`, no
+  out-of-space or OOM kill; `MODPOST vmlinux.symvers` succeeded.
+  - 121 compiler/linker warning lines (including 2 `ld.lld` stack-frame-size
+    warnings and ordinary unused-variable/format warnings).
+  - 251 DTC warnings, mostly in `lamu`/`lamulite`/`mt6768` overlays
+    (`reg_format`, `avoid_default_addr_size`, etc.), plus the `mt6785`/`rosemary`
+    DTB warnings; 2 Kconfig `CAN_RX_OFFLOAD` unmet-dependency warnings.
+  - `Image`, `vmlinux`, kallsyms and DTBs/DTBOs were produced; build finished
+    `2026-12-27T21:33:05Z` with exit `0`, reported `57m 42s`.
+- `ccache-stats.txt` after the cold-cache build: 6075 calls, 4216 cacheable
+  (69.40%), 130 hits (3.08%), 4086 misses (96.92%), 1859 uncacheable
+  (30.60%); local cache 0.2 GB / 3.0 GB. The post-job cache save created
+  `ccache-Linux-52167426421` (`148,742,233` bytes), which later cloud runs
+  can restore.
+
+### 5.2 Published artifacts and SHA-256
+
+From `ci-results` (`latest/artifacts.sha256`, updated from run `52167426421`):
+
+| Artifact | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `Image` | 49,388,032 | `3b0353f409a852baa9772d5743761dca63ef0cdf395761c7be20e32e1ad016d6` |
+| `Image.gz` | 19,533,111 | `11742a05a116feae1779920b08b75f5a9b97567cf8d86fb3d43ba498c52edd71` |
+| `System.map` | 7,374,959 | `a059db7965f261ee53ffae35b2c26d26c1638dcd2e2d2a74c64af684f198963c` |
+| `.config` | 247,382 | `fffce849142becd65c0dd37e865199b693457727146ea34a97688bb26a485a7e` |
+| `mt6785.dtb` | 147,534 | `17da9d5b993a4dde54abcc49f6b127d09bb7fac59a09f8eaedfe0ae0c03aa960` |
+| `rosemary.dtbo` | 15,985 | `d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff` |
+| `dtbo.img` | 18,432 | `b9ef9c3d086db823032aed700955a37c1bd2c6dbbd268c3dafb718427870f3b0` |
+| `lamu.dtbo` | 117,108 | `45d85c4cca51cc5b95a24a85d20cec3d2d624bf96c7d9b2233b6fb746900f121` |
+| `lamulite.dtbo` | 117,112 | `cf8403e862e2f064adfe243f54e59f57f123353082ec3ade56de2501619f4db6` |
+| `mt6768.dtb` | 145,030 | `d80c5958bd23a5e5d2f939aec4813a031713bd079180f7334e2f943529505557` |
+
+`Module.symvers` is absent from the published snapshot: `build.sh -c -k`
+builds `Image.gz` and `dtbs`, not a loadable module target, and the built
+`.config` has zero `=m` entries; zero `.ko` files were produced under `out/`.
+
+### 5.3 Static inspection of built outputs
+
+- **Image header:** ARM64 Image magic `ARM\x64` at offset 56; `Image.gz`
+  decompresses byte-for-byte to `Image` (49,388,032 bytes).
+- **Kernel banner:** at image offset `0x20216e8`:
+  `Linux version 6.6.144-android15-8-rosemary-g2e2a4183fe1a-dirty (NBKERNEL@github-actions) (Ubuntu clang version 18.1.3 (1ubuntu1), Ubuntu LLD 18.1.3) # SMP PREEMPT 2026-12-27T22:11:39+07:00`.
+  The `-dirty` suffix is from the cloud-only defconfig debug-info override on
+  the runner; it is not an upstream commit or release artifact.
+- **`mt6785.dtb`:** valid FDT, 147,534 bytes, root
+  `model = "MediaTek MT6785"`, `compatible = "mediatek,mt6785"` (lowercase),
+  3,607 properties, zero overlay fragments. Stock base FDT is 168,385 bytes
+  with 3,932 properties and declares uppercase `model = "MT6785"`,
+  `compatible = "mediatek,MT6785"` — still a compatibility warning.
+- **`rosemary.dtbo`:** valid FDT, 15,985 bytes, 14 `fragment@` nodes /
+  14 `__overlay__` nodes, 255 property entries. Stock appended overlay FDT is
+  50,448 bytes with 74 `fragment@` / 74 `__overlay__` nodes (148 total node
+  names), so board content still differs significantly.
+- **`dtbo.img`:** valid DT table header `magic=0xd7b7ab1e total_size=18432
+  header_size=32 entry_size=32 count=1 entries_offset=32 page_size=2048
+  version=0`; entry 0 is size `15985`, offset `2048`, id `0`, rev `0`, and its
+  SHA-256 matches `rosemary.dtbo`. This differs from stock `dtbo.img`
+  (`total_size=50512`, entry size `50448` at offset `64`, page size `2048`,
+  version `0`, inside an 8 MiB partition image); bootloader acceptance of the
+  generated layout is unverified.
+- **Size observation:** `Image.gz` is 19,533,111 bytes versus the supplied
+  custom boot image's 16,670,459-byte kernel section; boot partition fit and
+  boot-image repacking are not verified.
+
+### 5.4 Validation script
+
+`scripts/verify-artifacts.py` checks required artifact presence, gzip
+round-trip, ARM64 magic, Linux 6.6 banner, expected config options, FDT
+parsing, DT table parsing, `dtbo.img` blob identity, and absence of built
+`.ko` files. On the exported run `52167426421` artifacts it reported:
+
+- required format/config checks passed;
+- compatibility warnings: `mt6785.dtb` lacks `mediatek,MT6785`;
+  `dtbo.img` total size / entry size / entry offset differ from stock;
+- zero built `.ko` files.
+
+The workflow now runs this verifier and publishes `validation.txt` and
+`validation-status.txt`; its first cloud run is pending.
 
 ## 6. Interpretation boundary
 
-Even if the cloud build succeeds, that is a **compile result only**. It does
-not change the blocked compatibility verdict in
-`reports/COMPATIBILITY_REPORT.md`, does not validate vendor-module ABI, and
-does not authorize packaging or device testing.
+Cloud compilation succeeded and basic image/FDT/DT-config format checks pass,
+which validates the compile-only pipeline. It does **not** change the blocked
+compatibility verdict in `reports/COMPATIBILITY_REPORT.md`:
+
+- vendor modules are 4.19.191/modversions and cannot load into 6.6;
+- `mi_memory.ko`, `met.ko`, `udc_lib.ko` parity and `gf_spi.ko` remain gaps;
+- stock DTB/DTBO content and layout differ from the 6.6 outputs;
+- the supplied boot image is already custom/TWRP + 4.19.325 and no verified
+  untouched stock restore image exists;
+- no device boot or compatibility test has been performed.
+
+Accordingly, no `NBKERNEL-rosemary-6.6.zip` package, AnyKernel3 packaging,
+GitHub Release, or device flash is authorized by this build result.

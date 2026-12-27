@@ -73,10 +73,17 @@ Supplied `boot.img` is not an untouched stock Xiaomi boot image:
 - Concrete DTS discrepancy found: the stock base FDT root has
   `model = "MT6785"`, `compatible = "mediatek,MT6785"` (uppercase), while the
   6.6 `mt6785.dts` declares `model = "MediaTek MT6785"`,
-  `compatible = "mediatek,mt6785"` (lowercase). The stock overlay FDT is
-  ~50 KB and contains many board/touch/charging/camera fragments; the 6.6
-  `rosemary.dtso` source is only ~14.5 KB. This machine-compatible and overlay
-  content delta must be resolved before DTB/DTBO packaging.
+  `compatible = "mediatek,mt6785"` (lowercase). The stock overlay FDT parses
+  as 50,448 bytes with 148 `fragment@`/`__overlay__` nodes covering
+  board/touch/charging/camera details; the 6.6 `rosemary.dtso` source is
+  only 14,461 bytes with 28 `&` target overrides. This machine-compatible and
+  overlay content delta must be resolved before DTB/DTBO packaging.
+- The project's cloud `mkdtboimg.py` creates a v0 DT table with blobs aligned
+  to `page_size` (entry offset 2048), whereas the stock `dtbo.img` header has
+  `total_size=50,512`, entry size `50,448` at offset `64`, page size 2048,
+  version 0, inside an 8 MiB partition image. The generated `dtbo.img` is also
+  not padded to the 8 MiB `BOARD_DTBOIMG_PARTITION_SIZE`; bootloader
+  acceptance of the offset/size difference is unverified.
 
 ### 4. Vendor kernel modules cannot load into 6.6
 

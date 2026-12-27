@@ -85,10 +85,10 @@ jobs:
           test -f work/upstream/kernel-6.6/KernelSU-Next/kernel/Kconfig
 
       - name: Restore compiler cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-${{ github.run_id }}
+          key: ccache-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ccache-${{ runner.os }}-
 
@@ -158,6 +158,13 @@ jobs:
             (cd artifacts && sha256sum * | sort) | tee artifacts.sha256
           fi
           exit 0
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Statically validate built artifacts
         if: always()

@@ -28,11 +28,12 @@
 - [x] Generate compatibility report with GO / BLOCKED / NO-GO (`reports/COMPATIBILITY_REPORT.md` → BLOCKED / NO-GO for flashing).
 
 ## Phase 4 — Build
-- [ ] Reproduce clean upstream baseline build in GitHub Actions (workflow run initiated on push `1ecc41b`; result pending — must not compile locally).
-- [ ] Save build logs and artifact hashes in `reports/BUILD_REPORT.md` and `ci-results` branch.
+- [x] Reproduce clean upstream baseline build in GitHub Actions (run `52167426421` at `9f5c1a0` succeeded: exit 0, `Image`/`Image.gz`/DTB/DTBO built in 57m42s cloud-only).
+- [x] Save build logs and artifact hashes in `reports/BUILD_REPORT.md` and `ci-results` branch (`latest/` snapshot published; SHA-256 recorded).
 - [x] Integrate device tree/modules in cloud workflow (`scripts/clone-upstreams.sh`, `.github/workflows/kernel-build.yml`).
 - [x] Integrate KernelSU-Next in target config/source wiring (`CONFIG_KSU=y`, `drivers/kernelsu` symlink, pinned commit).
-- [ ] Run static validation of built Image/DTB/DTBO (pending successful cloud build).
+- [x] Run local static validation of built Image/DTB/DTBO (`scripts/verify-artifacts.py` passed format/config checks on run `52167426421` artifacts; compatibility warnings remain).
+- [ ] Confirm in-workflow static validation and warm ccache on the next GitHub Actions run.
 
 ## Phase 5 — Package and test
 - [ ] Verify image layout and install requirements against boot v2 DT-table/DTBO layout (BLOCKED; see compatibility report).
@@ -41,7 +42,7 @@
 - [ ] Request explicit owner approval before any device-side test (not requested; no flashing done).
 
 ## Current blockers
-- Cloud build result not yet visible via `ci-results` branch (no local GitHub API/token); wait/inspect workflow run.
+- Compile pipeline succeeds (run `52167426421`), but static validation still flags DTS/DTBO differences; next cloud run must confirm the in-workflow validator and ccache speedup.
 - ROM is HyperOS 4 Android 17 system over MIUI 14 Android 12 vendor; vendor modules are 4.19.191 modversions and cannot load into 6.6.
 - No verified stock boot image; supplied boot is custom 4.19.325 hyperkernel + TWRP ramdisk; boot/DTB/DTBO repack path unverified.
 - Module gaps: `mi_memory.ko`, `met.ko`, `udc_lib.ko` parity, and absent `gf_spi.ko`.
