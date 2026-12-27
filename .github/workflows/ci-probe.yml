@@ -1,4 +1,4 @@
-name: CI probe
+name: CI monitor probe
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - ci-probe
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -15,23 +16,52 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Publish probe result
+      - name: Publish CI run status
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           R="$RUNNER_TEMP/probe-result"
           mkdir -p "$R"
-          {
-            echo "Probe succeeded at $(date -u +%FT%TZ)"
-            echo "GitHub run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "Actor: ${GITHUB_ACTOR}"
-            uname -a
-            clang --version 2>/dev/null | head -n 1 || true
-          } > "$R/probe.txt"
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          curl -sS -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/actions/runs?per_page=10" -o "$R/runs.json"
+          python3 - "$R/runs.json" "$R/status.txt" <<'PY'
+          import json,sys,urllib.request
+          d=json.load(open(sys.argv[1]))
+          out=[]
+          out.append(f"total_count={d.get('total_count')}")
+          for r in d.get('workflow_runs',[])[:10]:
+              out.append(f"run {r['id']} name={r['name']!r} event={r['event']} status={r['status']} conclusion={r['conclusion']} head={r['head_sha'][:12]} created={r['created_at']} updated={r['updated_at']} url={r['html_url']}")
+              if r['name']=='NBKERNEL cloud build':
+                  api=sys.argv[0] if False else None
+          open(sys.argv[2],'w').write('\n'.join(out)+'\n')
+          print('\n'.join(out))
+          # save run ids for next step
+          with open(sys.argv[2]+'.ids','w') as f:
+              for r in d.get('workflow_runs',[])[:10]:
+                  if r['name']=='NBKERNEL cloud build':
+                      f.write(str(r['id'])+'\n')
+          PY
+          while read -r id; do
+            [[ -n "$id" ]] || continue
+            curl -sS -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/actions/runs/${id}/jobs?per_page=20" -o "$R/jobs_${id}.json"
+          done < "$R/status.txt.ids"
+          python3 - "$R" >> "$R/status.txt" <<'PY'
+          import json,sys,glob,os
+          R=sys.argv[1]
+          for p in sorted(glob.glob(os.path.join(R,'jobs_*.json'))):
+              d=json.load(open(p))
+              for j in d.get('jobs',[]):
+                  print(f"  job {j['id']} name={j['name']!r} status={j['status']} conclusion={j['conclusion']} started={j.get('started_at')} completed={j.get('completed_at')} runner={j.get('runner_name')}")
+                  for s in j.get('steps',[]):
+                      print(f"    step {s['number']} {s['name']!r}: {s['status']} {s['conclusion']} started={s.get('started_at')} completed={s.get('completed_at')}")
+          PY
+          rm -f "$R/status.txt.ids"
           git -C "$R" init -q
           git -C "$R" config user.name "github-actions[bot]"
           git -C "$R" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$R" add probe.txt
-          git -C "$R" commit -q -m "ci probe succeeded"
-          git -C "$R" push -q --force "file://${GITHUB_WORKSPACE}" HEAD:refs/heads/ci-probe-results
-          git -C "$GITHUB_WORKSPACE" push -q --force origin refs/heads/ci-probe-results:refs/heads/ci-probe-results
+          git -C "$R" add status.txt
+          git -C "$R" commit -q -m "ci status $(date -u +%FT%TZ)"
+          git -C "$R" push -q --force "file://${GITHUB_WORKSPACE}" HEAD:refs/heads/ci-monitor
+          git -C "$GITHUB_WORKSPACE" push -q --force origin refs/heads/ci-monitor:refs/heads/ci-monitor
