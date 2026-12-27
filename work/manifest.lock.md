@@ -1,0 +1,67 @@
+# Source manifest lock
+
+Locked on 2026-12-27 during cloud-build setup. All upstream checkouts live under
+`work/upstream/` (ignored by Git) and are recorded here. Nothing in this file
+authorizes flashing or device-side testing.
+
+## Target and ROM identity (verified from owner-supplied ROM)
+
+- Device: Xiaomi Redmi Note 10S (`rosemary`, board `mt6785`).
+- Owner ROM wrapper: `HyperOS_Rosemary_OS4.0.8.XBNMIXM.D02_hybrid_Recovery.zip`.
+- Actual ROM is a **hybrid**:
+  - `system` / `system_ext` / `mi_ext`: HyperOS 4.0, Android 17 (SDK 37),
+    `OS4.0.8.0.XBNMIXM`, build `CP2A.260605.016`, fingerprint
+    `Xiaomi/rosemary/rosemary:17/CP2A.260605.016/OS4.0.8.0.XBNMIXM:user/release-keys`.
+  - `vendor` / `odm` / `vendor_dlkm` / `odm_dlkm`: MIUI 14, Android 12 (SDK 31),
+    `V14.0.17.0.TFFMIXM`, build `SP1A.210812.016`, security patch `2024-12-01`.
+- Supplied `boot.img`: Android boot header v2, pagesize 2048, custom
+  `4.19.325-hyperkernel_01820261209` kernel with a TWRP recovery ramdisk.
+- See `reports/ROM_INVENTORY.md` for hashes and full evidence.
+
+## Upstream repositories
+
+| Name | URL | Branch | Commit SHA | Commit date (UTC) | License / provenance | Local path / role |
+|---|---|---|---|---|---|---|
+| kernel-6.6 | https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6 | `main` | `2e2a4183fe1a63d1fd0f714d0f830cb951de5010` | 2026-12-27T15:11:39Z (author `+07:00`) | Linux kernel GPL-2.0 WITH Linux-syscall-note (top-level `LICENSE`) | `work/upstream/kernel-6.6`; Linux 6.6.144 source; cloud build target |
+| device-modules | https://github.com/Firmank123/kernel_xiaomi_mt6785-modules | `main` | `b1222bae3e1bbeefbc46035b5a61a25a72df107c` | 2026-12-18T06:24:18Z (author `+07:00`) | No top-level LICENSE file; source headers carry SPDX GPL-2.0 | `work/upstream/device-modules`; staged as `kernel-6.6/kernel_device_modules-6.6` |
+| mediatek-modules | https://github.com/Firmank123/kernel_xiaomi_mt6785-mediatek_modules | `main` | `e64dd8de32b0e260d8acfb659130d376c4bc5a06` | 2026-12-17T00:42:32+07:00 | No top-level LICENSE file; mixed MediaTek/connectivity source files (license audit incomplete) | `work/upstream/mediatek-modules`; staged as `kernel-6.6/mediatek_modules` |
+| rosemary-device | https://github.com/xiaomi-mt6785-dev/android_device_xiaomi_rosemary | `lineage-24.0` | `ebc22a8b6b6035477b928db23b1d42542781317f` | 2026-11-21T03:16:44Z (author `+01:00`) | Apache-2.0 headers; no top-level LICENSE file | `work/upstream/rosemary-device`; board/partition reference only |
+| rosemary-vendor | https://github.com/xiaomi-mt6785-dev/proprietary_vendor_xiaomi_rosemary | `lineage-24.0` | `c9ac48f57ae7992c5d9f2ca6cc114557d7c54dac` | 2026-11-26T19:03:41Z (author `+01:00`) | No license granted; proprietary blob reference only — do not redistribute | `work/upstream/rosemary-vendor`; reference only, MIUI 14 base |
+| kernelsu-next | https://github.com/ShinkaiProject/KernelSU-Next | `rosemary-6.6` | `f39efe52b39d7c89e5b2cb475507cb502bde9be0` | 2026-12-07T18:38:58Z | GPL-3.0 (`LICENSE`) | `work/upstream/kernelsu-next`; staged as `kernel-6.6/KernelSU-Next` and wired via kernel `drivers/kernelsu` symlink + `drivers/Kconfig` + `drivers/Makefile` |
+| anykernel3 | https://github.com/osm0sis/AnyKernel3 | `master` | `41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1` | 2026-10-27T15:17:42Z (author `-03:00`) | BSD-style AnyKernel script license + GPLv3 Magisk tools | `work/upstream/anykernel3`; packaging template only, NOT used yet |
+
+## Build integration notes
+
+- Kernel tree sets `DEVICE_MODULES_REL_DIR ?= kernel_device_modules-6.6` and
+  sources `$(KCONFIG_EXT_PREFIX)Kconfig.ext` from its top-level `Kconfig`.
+- The cloud workflow passes `KCONFIG_EXT_PREFIX=kernel_device_modules-6.6/`
+  and `DEVICE_MODULES_REL_DIR=kernel_device_modules-6.6`.
+- Symlinks created under `work/upstream/kernel-6.6/`:
+  - `kernel_device_modules-6.6 -> work/upstream/device-modules`
+  - `mediatek_modules -> work/upstream/mediatek-modules`
+  - `KernelSU-Next -> work/upstream/kernelsu-next`
+- Kernel root `Makefile` adds `drivers-y += kernel_device_modules-6.6/` when
+  `CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y`, and adds the six MediaTek
+  connectivity directories to `drivers-y` when `CONFIG_WLAN_DRV_BUILD_IN=y`
+  (lines 769-792). `mediatek_modules/udc` and `met_drv_v3` are **not** added by
+  that Makefile integration.
+- Kernel `drivers/Kconfig` sources `drivers/kernelsu/Kconfig` and
+  `drivers/Makefile` adds `obj-$(CONFIG_KSU) += kernelsu/`.
+- `rosemary_66_defconfig` enables `CONFIG_KSU=y`, `CONFIG_LTO_CLANG_THIN=y`,
+  `CONFIG_CFI_CLANG=y`, `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG=y`,
+  `CONFIG_MODULE_SIG_PROTECT=y`, `CONFIG_DEBUG_INFO_BTF=y`,
+  `CONFIG_SHADOW_CALL_STACK=y`, and zero `=m` options.
+
+## ROM input hashes (private, not committed)
+
+- Google Drive small images (SHA-256 recorded in `work/rom/SHA256SUMS.drive`):
+  `dtbo.img` `557087d0a6aa056cbc2e0283a06764dea71764298c5d763633b620efc5515c6e`,
+  `vbmeta.img` `99839d26f03839a8dbcb69e90f9dc65960b419d4bba7b9fdfcbd2ce1b106c5b8`,
+  `vbmeta_system.img` `20eec1688ff42a1c9c87167c4a5ba01189597e7473f173dd51866875367cd8ca`,
+  `vbmeta_vendor.img` `c274dc5aef898bf4f19ec50e01e7b08858d69543f5e2b922a7ef63e37ad6efd1`.
+- Pixeldrain recovery ZIP: size `5,132,364,724` bytes, SHA-256
+  `204d47aa50ef03c17e867476c07cc0511ef138f3cb3f2c060fb7690ee4ffa1a2`.
+- Extracted `boot.img`: SHA-256
+  `db3bae0657adb85edabf517e77ed586b3839d889ee45997260ab9bc9d288c65f`.
+- `super.raw` (from chunked `super.raw.gz.000-.003`): size `9,126,805,504`,
+  SHA-256 `5996d4e3174271c60bc1b6004e32888ae34368325582314053994f6ec3bb4781`.

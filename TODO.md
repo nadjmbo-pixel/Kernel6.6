@@ -3,40 +3,45 @@
 ## Phase 0 — Repository setup
 - [x] Create private GitHub repository.
 - [x] Add project instructions and technical documentation.
-- [ ] Make supplied Google Drive folder accessible to the OpenCode runtime.
-- [ ] Download/inventory owner-supplied ROM files in cloud workspace.
-- [ ] Create `work/manifest.lock.md` with exact source commits.
+- [x] Download/inventory owner-supplied ROM files in cloud/local workspace (not committed; see `reports/ROM_INVENTORY.md`).
+- [x] Create `work/manifest.lock.md` with exact source commits.
 
 ## Phase 1 — Source audit
-- [ ] Clone all upstream repositories.
-- [ ] Verify branch names and record commit SHAs.
-- [ ] Audit licenses and provenance.
-- [ ] Verify rosemary defconfig and build system.
-- [ ] Audit device modules build targets.
-- [ ] Audit MTK modules and prove MT6785 coverage.
-- [ ] Audit KernelSU-Next branch.
+- [x] Clone all upstream repositories (`work/upstream/`).
+- [x] Verify branch names and record commit SHAs (`work/manifest.lock.md`).
+- [x] Audit licenses and provenance (`work/manifest.lock.md`).
+- [x] Verify rosemary defconfig and build system (`reports/BUILD_REPORT.md`).
+- [x] Audit device modules build targets (`reports/MODULE_ABI_REPORT.md`).
+- [x] Audit MTK modules and prove MT6785 coverage (`reports/MODULE_ABI_REPORT.md`; connectivity built-in paths).
+- [x] Audit KernelSU-Next branch (`drivers/Kconfig` + `drivers/Makefile` + `CONFIG_KSU=y` verified).
 
 ## Phase 2 — ROM analysis
-- [ ] Generate full ROM archive listing.
-- [ ] Extract and hash relevant boot/vendor/DT images.
-- [ ] Determine boot image header and partition layout.
-- [ ] Inventory vendor modules and ABI/KMI.
-- [ ] Generate ROM inventory report.
+- [x] Generate full ROM archive inventory (`reports/ROM_INVENTORY.md`).
+- [x] Extract and hash relevant boot/vendor/DT images (`reports/ROM_INVENTORY.md`).
+- [x] Determine boot image header and partition layout (`reports/ROM_INVENTORY.md`).
+- [x] Inventory vendor modules and ABI/KMI (`reports/MODULE_ABI_REPORT.md`).
+- [x] Generate ROM inventory report (`reports/ROM_INVENTORY.md`).
 
 ## Phase 3 — Compatibility decision
-- [ ] Compare kernel source, device tree, vendor, and ROM.
-- [ ] Identify missing drivers and proprietary dependencies.
-- [ ] Generate compatibility report with GO / BLOCKED / NO-GO.
+- [x] Compare kernel source, device tree, vendor, and ROM (`reports/COMPATIBILITY_REPORT.md`).
+- [x] Identify missing drivers and proprietary dependencies (`reports/MODULE_ABI_REPORT.md`).
+- [x] Generate compatibility report with GO / BLOCKED / NO-GO (`reports/COMPATIBILITY_REPORT.md` → BLOCKED / NO-GO for flashing).
 
 ## Phase 4 — Build
-- [ ] Reproduce clean upstream baseline build.
-- [ ] Save build logs and artifact hashes.
-- [ ] Integrate device tree/modules in small stages.
-- [ ] Integrate KernelSU-Next separately.
-- [ ] Run static validation.
+- [ ] Reproduce clean upstream baseline build in GitHub Actions (workflow run initiated on push `1ecc41b`; result pending — must not compile locally).
+- [ ] Save build logs and artifact hashes in `reports/BUILD_REPORT.md` and `ci-results` branch.
+- [x] Integrate device tree/modules in cloud workflow (`scripts/clone-upstreams.sh`, `.github/workflows/kernel-build.yml`).
+- [x] Integrate KernelSU-Next in target config/source wiring (`CONFIG_KSU=y`, `drivers/kernelsu` symlink, pinned commit).
+- [ ] Run static validation of built Image/DTB/DTBO (pending successful cloud build).
 
 ## Phase 5 — Package and test
-- [ ] Verify image layout and install requirements.
-- [ ] Create AnyKernel3 package only after approval of compatibility report.
-- [ ] Prepare stock restore plan.
-- [ ] Request explicit owner approval before any device-side test.
+- [ ] Verify image layout and install requirements against boot v2 DT-table/DTBO layout (BLOCKED; see compatibility report).
+- [ ] Create `.zip` package only after compatibility report approval and layout validation (NOT DONE; do not package `NBKERNEL-rosemary-6.6.zip` yet).
+- [ ] Prepare stock restore plan (blocked: supplied boot is already TWRP-hybrid; no verified untouched stock boot).
+- [ ] Request explicit owner approval before any device-side test (not requested; no flashing done).
+
+## Current blockers
+- Cloud build result not yet visible via `ci-results` branch (no local GitHub API/token); wait/inspect workflow run.
+- ROM is HyperOS 4 Android 17 system over MIUI 14 Android 12 vendor; vendor modules are 4.19.191 modversions and cannot load into 6.6.
+- No verified stock boot image; supplied boot is custom 4.19.325 hyperkernel + TWRP ramdisk; boot/DTB/DTBO repack path unverified.
+- Module gaps: `mi_memory.ko`, `met.ko`, `udc_lib.ko` parity, and absent `gf_spi.ko`.
