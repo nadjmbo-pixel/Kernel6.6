@@ -27,7 +27,8 @@ jobs:
           API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
           AUTH=(-H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json")
           curl -sS "${AUTH[@]}" "${API}/actions/runs?per_page=15" -o "$R/runs.json"
-          python3 - "$R/runs.json" "$R/status.txt" "$R/status.txt.ids" <<'PY'
+          curl -sS "${AUTH[@]}" "${API}/actions/caches?per_page=20&key=ccache-Linux" -o "$R/caches.json" || echo '{}' > "$R/caches.json"
+          python3 - "$R/runs.json" "$R/status.txt" "$R/status.txt.ids" "$R/caches.json" <<'PY'
           import json,sys,datetime
           d=json.load(open(sys.argv[1]))
           out=[f"checked_at={datetime.datetime.now(datetime.timezone.utc).isoformat()}",
@@ -39,6 +40,14 @@ jobs:
                   build_ids.append(str(r['id']))
           open(sys.argv[2],'w').write('\n'.join(out)+'\n')
           open(sys.argv[3],'w').write('\n'.join(build_ids)+'\n')
+          try:
+              c=json.load(open(sys.argv[4]))
+              out.append(f"ccache caches total_count={c.get('total_count')}")
+              for x in c.get('actions_caches',[])[:10]:
+                  out.append(f"  cache {x.get('key')} ref={x.get('ref')} size={x.get('size_in_bytes')} created={x.get('created_at')} last_accessed={x.get('last_accessed_at')}")
+          except Exception as e:
+              out.append(f"cache query error: {e}")
+          open(sys.argv[2],'w').write('\n'.join(out)+'\n')
           print('\n'.join(out))
           PY
           while read -r id; do
