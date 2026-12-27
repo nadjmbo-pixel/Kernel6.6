@@ -1,4 +1,4 @@
-name: CI log probe
+name: CI monitor probe
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Fetch failed job logs and publish excerpt
+      - name: Publish latest cloud build status
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -25,27 +25,40 @@ jobs:
           R="$RUNNER_TEMP/probe-result"
           mkdir -p "$R"
           API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
-          H1="Authorization: Bearer ${GH_TOKEN}"
-          H2="Accept: application/vnd.github+json"
-          JOB=161282631733
-          code=$(curl -sSL -w '%{http_code}' -H "$H1" -H "$H2" "${API}/actions/jobs/${JOB}/logs" -o "$R/job_${JOB}.zip")
-          echo "job ${JOB} logs http=${code} bytes=$(stat -c %s "$R/job_${JOB}.zip" 2>/dev/null || echo 0)" > "$R/summary.txt"
-          if unzip -t "$R/job_${JOB}.zip" >/dev/null 2>&1; then
-            unzip -p "$R/job_${JOB}.zip" > "$R/full.log"
-          else
-            cp "$R/job_${JOB}.zip" "$R/full.log"
-          fi
-          {
-            echo "--- tail 500 ---"
-            tail -n 500 "$R/full.log"
-            echo "--- error grep ---"
-            grep -nEi 'error:|fatal|killed|no space|segmentation|make.*\*\*\*|failed|stopped' "$R/full.log" | tail -n 300 || true
-          } > "$R/excerpt.txt"
-          wc -c "$R/summary.txt" "$R/excerpt.txt" >> "$R/summary.txt"
+          curl -sS -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/actions/runs?per_page=15" -o "$R/runs.json"
+          python3 - "$R/runs.json" "$R/status.txt" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]))
+          out=[f"checked_at={__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}",
+               f"total_count={d.get('total_count')}"]
+          ids=[]
+          for r in d.get('workflow_runs',[])[:15]:
+              out.append(f"run {r['id']} name={r['name']!r} event={r['event']} status={r['status']} conclusion={r['conclusion']} head={r['head_sha'][:12]} created={r['created_at']} updated={r['updated_at']} url={r['html_url']}")
+              if r['name']=='NBKERNEL cloud build' and len(ids)<3:
+                  ids.append(str(r['id']))
+          open(sys.argv[2],'w').write('\n'.join(out)+'\n')
+          open(sys.argv[2]+'.ids','w').write('\n'.join(ids)+'\n')
+          print('\n'.join(out))
+          PY
+          while read -r id; do
+            [[ -n "$id" ]] || continue
+            curl -sS -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${API}/actions/runs/${id}/jobs?per_page=20" -o "$R/jobs_${id}.json"
+          done < "$R/status.txt.ids"
+          python3 - "$R" >> "$R/status.txt" <<'PY'
+          import json,sys,glob,os
+          R=sys.argv[1]
+          for p in sorted(glob.glob(os.path.join(R,'jobs_*.json'))):
+              d=json.load(open(p))
+              for j in d.get('jobs',[]):
+                  print(f"  job {j['id']} name={j['name']!r} status={j['status']} conclusion={j['conclusion']} started={j.get('started_at')} completed={j.get('completed_at')} runner={j.get('runner_name')}")
+                  for s in j.get('steps',[]):
+                      print(f"    step {s['number']} {s['name']!r}: {s['status']} {s['conclusion']} started={s.get('started_at')} completed={s.get('completed_at')}")
+          PY
+          rm -f "$R/status.txt.ids"
           git -C "$R" init -q
           git -C "$R" config user.name "github-actions[bot]"
           git -C "$R" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$R" add summary.txt excerpt.txt
-          git -C "$R" commit -q -m "ci job logs excerpt $(date -u +%FT%TZ)"
+          git -C "$R" add -A
+          git -C "$R" commit -q -m "ci monitor status $(date -u +%FT%TZ)"
           git -C "$R" push -q --force "file://${GITHUB_WORKSPACE}" HEAD:refs/heads/ci-monitor
           git -C "$GITHUB_WORKSPACE" push -q --force origin refs/heads/ci-monitor:refs/heads/ci-monitor
