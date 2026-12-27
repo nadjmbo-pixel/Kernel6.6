@@ -159,6 +159,18 @@ jobs:
           fi
           exit 0
 
+      - name: Statically validate built artifacts
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          python3 scripts/verify-artifacts.py "$GITHUB_WORKSPACE/out" "$GITHUB_WORKSPACE/build-status.txt" 2>&1 | tee validation.txt
+          vrc=${PIPESTATUS[0]}
+          set -e
+          echo "$vrc" > validation-status.txt
+          echo "Static artifact validation exit: $vrc"
+
       - name: Upload build outputs and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -170,6 +182,8 @@ jobs:
             build.log
             build-header.txt
             build-status.txt
+            validation.txt
+            validation-status.txt
             ccache-stats.txt
             clone.log
             toolchain.txt
@@ -185,7 +199,7 @@ jobs:
           REPORT_DIR="$RUNNER_TEMP/ci-report"
           rm -rf "$REPORT_DIR"
           mkdir -p "$REPORT_DIR/latest"
-          for f in build.log build-header.txt build-status.txt ccache-stats.txt clone.log toolchain.txt artifacts.sha256 work/source-manifest.txt; do
+          for f in build.log build-header.txt build-status.txt validation.txt validation-status.txt ccache-stats.txt clone.log toolchain.txt artifacts.sha256 work/source-manifest.txt; do
             if [[ -f "$f" ]]; then
               cp -f "$f" "$REPORT_DIR/latest/"
             fi
@@ -214,5 +228,10 @@ jobs:
             echo "Kernel build failed (exit $status). See build.log / ci-results branch."
             exit 1
           fi
-          echo "Compilation result only; this does not prove HyperOS compatibility or bootability."
+          vstatus="$(cat validation-status.txt 2>/dev/null || echo 1)"
+          if [[ "$vstatus" != "0" ]]; then
+            echo "Static artifact validation failed (exit $vstatus). See validation.txt."
+            exit 1
+          fi
+          echo "Compilation and static format validation only; this does not prove HyperOS compatibility or bootability."
           echo "No phone connection, flashing, reboot, or partition writes are performed."

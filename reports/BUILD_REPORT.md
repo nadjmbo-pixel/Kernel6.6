@@ -7,17 +7,47 @@ ROM, and report inspection/parsing.
 ## 1. Status
 
 - Cloud workflow: `.github/workflows/kernel-build.yml`
-- Runner: `ubuntu-24.04` (GitHub-hosted)
+- Runner: `ubuntu-24.04` (GitHub-hosted; observed runner: 2 CPU, 7.7 GiB RAM,
+  Ubuntu Clang 18.1.3, LLD 18.1.3, pahole 1.25, GNU Make 4.3)
 - Trigger: push to `main`; first relevant project commit `1ecc41b`
   (`ci: stage MTK module trees and publish cloud build results`).
-- **Current status at the time of this report revision:** result not yet
-  published to the `ci-results` branch. Local environment has no GitHub API
-  token/`gh`, so the remote ref is the only status channel; repeated
-  `git ls-remote origin` checks showed only `refs/heads/main`.
+- **Current status:** no successful compile artifact exists yet. Details of
+  each attempt and the latest run are recorded below; this report will be
+  updated only from actual `ci-results` outputs and job logs.
 - **No compilation success, artifact hash, or boot claim is made here until
-  `ci-results` is populated and artifacts are inspected.** This section must
-  be updated with the actual `build-status.txt`, toolchain, logs, and SHA-256
-  hashes from the runner.
+  `ci-results` is populated and artifacts are inspected.**
+
+### Attempt history (actual GitHub Actions runs)
+
+| Run | Commit | Result | Evidence |
+|---|---|---|---|
+| `52155220052` | `4cf9214c722` | failure | Early setup/workflow attempt, before MTK module tree staging was added; logs not retained in this workspace. |
+| `52157549692` | `1ecc41b612d6` | failure (runner terminated) | Job `161282631733` started `2026-12-27T19:09:58Z`; compiled the kernel and linked `vmlinux.o`, ran `MODPOST` and started `BTF .btf.vmlinux.bin.o` at `20:03:29Z`. The runner then sent a shutdown signal and exited with code 143 at `20:19:47Z` (~69m49s). No compiler error was reported; BTF generation did not finish. The job was killed before the upload/publish steps, so no artifact or `ci-results` snapshot was produced. |
+| `52163436220` | `4850ae99a8fc` | cancelled | Job `161309520323` started `20:19:52Z`; cancelled at `20:32:27Z` when the improved workflow was pushed with `cancel-in-progress: true`. Its always-steps ran and published a partial `ci-results` snapshot (build header/log only, no `build-status.txt`), confirming `ci-results` publishing works and recording the observed runner/toolchain. |
+| `52167426421` | `9f5c1a0902ab` | pending/in-progress | First run using the faster cached, no-DWARF/no-BTF compile-only workflow. Status must be filled from `ci-results` when complete. |
+
+### Build-time changes made after the 70-minute runner termination
+
+The first full attempt showed that object compilation and `vmlinux.o` linking
+succeeded, but DWARF/BTF generation pushed the job past the observed runner
+lifetime. The workflow was revised in project commit `9f5c1a0` without
+modifying upstream repositories:
+
+- Cloud-only defconfig override via `scripts/prepare-cloud-toolchain.sh`:
+  `CONFIG_DEBUG_INFO_NONE=y`, with `DEBUG_INFO_DWARF5`,
+  `DEBUG_INFO_BTF`, `DEBUG_INFO_COMPRESSED_ZSTD`, and
+  `MODULE_ALLOW_BTF_MISMATCH` disabled. This affects debug metadata only (not
+  runtime drivers, LTO/CFI, or KSU); BTF/DWARF are not required for compile
+  validation. The exact override list is printed into `build-header.txt`.
+- Persistent `ccache` cache (`~/.cache/ccache`, max 3 GiB) via
+  `actions/cache@v4`; `CLANG_DIR` points to wrapper scripts that invoke
+  `ccache /usr/bin/clang` and `ccache /usr/bin/clang++`.
+- Deterministic `KBUILD_BUILD_TIMESTAMP` from the pinned kernel commit date,
+  plus fixed build user/host, improving cache reuse and reproducibility.
+- `concurrency.cancel-in-progress: true` cancels superseded runs.
+- Documentation-only pushes (`reports/**`, `TODO.md`, `work/manifest.lock.md`,
+  `*.md`) no longer trigger expensive kernel builds.
+- `ccache-stats.txt` is recorded with build logs/artifacts.
 
 ## 2. Exact source inputs
 
