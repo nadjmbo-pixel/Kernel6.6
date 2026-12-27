@@ -1,0 +1,18 @@
+# Large ROMs, binaries, build output and local workspaces
+work/
+out/
+output/
+dist/
+*.img
+*.zip
+*.tar
+*.tar.gz
+*.7z
+*.bin
+*.dtb
+*.dtbo
+*.ko
+*.elf
+*.map
+*.log
+!reports/*.md
