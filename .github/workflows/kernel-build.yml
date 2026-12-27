@@ -1,6 +1,9 @@
 name: NBKERNEL cloud build
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       build_target:
@@ -20,11 +23,11 @@ concurrency:
 
 jobs:
   kernel-build:
-    name: Build Linux 6.6 on GitHub-hosted runner
+    name: Clone upstreams and build Linux 6.6
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - name: Checkout project instructions
+      - name: Checkout project
         uses: actions/checkout@v4
 
       - name: Install build dependencies
@@ -38,31 +41,40 @@ jobs:
           ld.lld --version
           make --version
 
-      - name: Fetch Linux 6.6 rosemary kernel source
+      - name: Clone all pinned-branch upstream repositories
+        shell: bash
         run: |
-          mkdir -p work/upstream
-          git clone --depth=1 --single-branch --branch main \
-            https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6.git \
-            work/upstream/kernel_xiaomi_mt6785-6.6
-          git -C work/upstream/kernel_xiaomi_mt6785-6.6 rev-parse HEAD \
-            | tee source-commit.txt
-          test -f work/upstream/kernel_xiaomi_mt6785-6.6/arch/arm64/configs/rosemary_66_defconfig
+          set -euo pipefail
+          bash scripts/clone-upstreams.sh
+          mkdir -p work
+          {
+            echo "Build date: $(date -u +%FT%TZ)"
+            echo "Project commit: $GITHUB_SHA"
+            for dir in work/upstream/*; do
+              if [[ -d "$dir/.git" ]]; then
+                printf '%s %s\n' "$(basename "$dir")" "$(git -C "$dir" rev-parse HEAD)"
+              fi
+            done
+          } | tee work/source-manifest.txt
+          test -f work/upstream/kernel-6.6/arch/arm64/configs/rosemary_66_defconfig
 
       - name: Configure and compile baseline kernel
         shell: bash
         run: |
-          set -o pipefail
-          KERNEL_SRC="$GITHUB_WORKSPACE/work/upstream/kernel_xiaomi_mt6785-6.6"
+          set -euo pipefail
+          KERNEL_SRC="$GITHUB_WORKSPACE/work/upstream/kernel-6.6"
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
           {
             echo "Runner: $(uname -a)"
             echo "Build started: $(date -u +%FT%TZ)"
-            echo "Source commit: $(cat source-commit.txt)"
+            echo "Project commit: $GITHUB_SHA"
+            echo "Kernel source commit: $(git -C "$KERNEL_SRC" rev-parse HEAD)"
             echo "Defconfig: rosemary_66_defconfig"
             echo "Compiler: $(clang --version | head -n 1)"
             make -C "$KERNEL_SRC" O="$OUT" ARCH=arm64 LLVM=1 rosemary_66_defconfig
             make -C "$KERNEL_SRC" O="$OUT" ARCH=arm64 LLVM=1 -j2 Image.gz dtbs
+            test -s "$OUT/arch/arm64/boot/Image.gz"
             echo "Build completed: $(date -u +%FT%TZ)"
             sha256sum "$OUT/arch/arm64/boot/Image.gz"
           } 2>&1 | tee build.log
@@ -76,7 +88,7 @@ jobs:
           retention-days: 14
           path: |
             build.log
-            source-commit.txt
+            work/source-manifest.txt
             out/.config
             out/arch/arm64/boot/Image*
             out/arch/arm64/boot/dts/**/*.dtb
@@ -85,6 +97,5 @@ jobs:
       - name: Build status
         if: always()
         run: |
-          echo "This workflow builds on a GitHub-hosted cloud runner."
-          echo "A successful compile does not prove HyperOS compatibility or bootability."
-          echo "No phone connection, flashing, or partition writes are performed."
+          echo "Compilation result only; this does not prove HyperOS compatibility or bootability."
+          echo "No phone connection, flashing, reboot, or partition writes are performed."
