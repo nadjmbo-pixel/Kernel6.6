@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Static, offline validation of cloud-built Linux 6.6 artifacts.
 
-This script checks artifact presence, format, and configuration only. It does
-not prove bootability or compatibility with the owner's HyperOS/MIUI hybrid ROM.
+This script checks artifact presence, format, configuration, overlay
+target/fixup resolution, secure DMA-heap nodes, and stock boot-layout fit. It
+does not prove bootability or compatibility with the owner's HyperOS/MIUI
+hybrid ROM.
 """
 from __future__ import annotations
 
@@ -21,6 +23,72 @@ STOCK_DTBO_REFERENCE = {
     "version": 0,
 }
 STOCK_BASE_COMPATIBLE = "mediatek,MT6785"
+STOCK_OVERLAY_TARGET_LABELS = {
+    "dsi_te",
+    "gpio_usage_mapping",
+    "i2c1",
+    "i2c8",
+    "irq_nfc",
+    "irtx_pwm",
+    "main_pmic",
+    "msdc1_ins",
+    "mt6360_pmu",
+    "mt_pmic_vfp_ldo_reg",
+    "mt_pmic_vtp_ldo_reg",
+    "pmic_clock_buffer_ctrl",
+    "smart_pa",
+    "subpmic_pmu_eint",
+    "tcpc_pd",
+    "thermal_message",
+    "touch",
+    "xiaomi_touch",
+}
+STOCK_BOOT_REFERENCE = {
+    "header_version": 2,
+    "page_size": 2048,
+    "kernel_offset": 2048,
+    "kernel_size": 16670459,
+    "ramdisk_offset": 16672768,
+    "ramdisk_size": 39688659,
+    "dtb_offset": 56363008,
+    "dtb_size": 168449,
+    "partition_size": 64 * 1024 * 1024,
+    "dtbo_partition_size": 8 * 1024 * 1024,
+}
+# Names requested by the stock vendor gralloc allocator/mapper and by the 6.6
+# kernel drivers, split between DT-registered secure heaps and the dynamic
+# system-heap aliases created by mtk_system_heap.c.
+EXPECTED_DMABUF_HEAPS = {
+    "system",
+    "system-uncached",
+    "mtk_mm",
+    "mtk_mm-uncached",
+    "mtk_prot_region",
+    "mtk_prot_region-aligned",
+    "mtk_prot_page-uncached",
+    "mtk_svp_region",
+    "mtk_svp_region-aligned",
+    "mtk_svp_page-uncached",
+    "mtk_wfd_region",
+    "mtk_wfd_region-aligned",
+    "mtk_wfd_page-uncached",
+    "mtk_tui_region",
+    "mtk_tui_region-aligned",
+    "mtk_2d_fr_region",
+    "mtk_2d_fr_region-aligned",
+}
+DYNAMIC_SYSTEM_HEAPS = {"system", "system-uncached", "mtk_mm", "mtk_mm-uncached"}
+
+WARNINGS = 0
+
+
+class FdtNode:
+    __slots__ = ("name", "props", "children")
+
+    def __init__(self, name: str):
+        self.name = name
+        self.props: dict[str, bytes] = {}
+        self.children: list[FdtNode] = []
 
 
 def sha256(data: bytes) -> str:
@@ -32,6 +100,25 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
+def warn(message: str) -> None:
+    global WARNINGS
+    WARNINGS += 1
+    print(f"COMPAT-WARN: {message}")
+
+
+def prop_strings(value: bytes) -> list[str]:
+    return [part.decode("utf-8", "replace") for part in value.rstrip(b"\0").split(b"\0") if part]
+
+
+def prop_first(value: bytes) -> str:
+    values = prop_strings(value)
+    return values[0] if values else ""
+
+
+def nice(value: bytes) -> str:
+    return ", ".join(prop_strings(value))
+
+
 def parse_fdt(data: bytes, label: str) -> dict:
     if len(data) < 40:
         fail(f"{label}: shorter than FDT header")
@@ -41,60 +128,209 @@ def parse_fdt(data: bytes, label: str) -> dict:
         fail(f"{label}: bad FDT magic 0x{magic:08x}")
     if totalsize != len(data):
         fail(f"{label}: FDT totalsize {totalsize} != file size {len(data)}")
+    if off_struct + size_struct > len(data) or off_strings + size_strings > len(data):
+        fail(f"{label}: FDT struct/strings outside file")
     strings = data[off_strings:off_strings + size_strings]
     end = off_struct + size_struct
     p = off_struct
+    root: FdtNode | None = None
+    stack: list[FdtNode] = []
+    node_count = 0
+    prop_count = 0
 
     def cstr(buf: bytes, start: int) -> str:
+        if start < 0 or start >= len(buf):
+            fail(f"{label}: string offset {start} outside buffer")
         e = buf.find(b"\0", start)
         if e < 0:
             fail(f"{label}: unterminated string")
         return buf[start:e].decode("utf-8", "replace")
 
-    root_props: dict[str, bytes] = {}
-    all_props: list[str] = []
-    fragments: list[str] = []
-    depth = 0
     while p + 4 <= end:
         token, = struct.unpack_from(">I", data, p)
         p += 4
         if token == 1:  # FDT_BEGIN_NODE
             name = cstr(data, p)
-            p = (p + len(name.encode()) + 1 + 3) & ~3
-            depth += 1
-            if name.startswith("fragment@") or name == "__overlay__":
-                fragments.append(name)
+            # FDT node names are NUL-terminated and padded to 4-byte alignment.
+            raw = name.encode("utf-8", "replace")
+            consumed = len(raw) + 1
+            # Re-scan the raw bytes after node name to handle non-ASCII safely.
+            term = data.find(b"\0", p)
+            if term < 0:
+                fail(f"{label}: unterminated node name")
+            consumed = (term - p) + 1
+            p = (p + consumed + 3) & ~3
+            node = FdtNode(name)
+            node_count += 1
+            if stack:
+                stack[-1].children.append(node)
+            elif root is None:
+                root = node
+            else:
+                fail(f"{label}: multiple root nodes")
+            stack.append(node)
+        elif token == 2:  # FDT_END_NODE
+            if not stack:
+                fail(f"{label}: unexpected FDT_END_NODE")
+            stack.pop()
         elif token == 3:  # FDT_PROP
+            if not stack:
+                fail(f"{label}: property outside node")
             if p + 8 > end:
                 fail(f"{label}: truncated property")
             plen, nameoff = struct.unpack_from(">2I", data, p)
             p += 8
+            if p + plen > end:
+                fail(f"{label}: property value truncated")
             name = cstr(strings, nameoff)
             value = data[p:p + plen]
             p = (p + plen + 3) & ~3
-            all_props.append(name)
-            if depth == 1:
-                root_props[name] = value
-        elif token == 2:  # FDT_END_NODE
-            depth -= 1
+            stack[-1].props[name] = value
+            prop_count += 1
         elif token == 4:  # FDT_NOP
             continue
         elif token == 9:  # FDT_END
             break
         else:
             fail(f"{label}: unknown FDT token 0x{token:x} at offset {p - 4}")
+    if root is None:
+        fail(f"{label}: no root node")
     return {
-        "total_size": totalsize,
+        "totalsize": totalsize,
         "version": version,
         "last_comp_version": last_ver,
-        "root_props": root_props,
-        "fragments": fragments,
-        "prop_count": len(all_props),
+        "root": root,
+        "node_count": node_count,
+        "prop_count": prop_count,
     }
 
 
-def nice(value: bytes) -> str:
-    return b", ".join(value.rstrip(b"\0").split(b"\0")).decode("utf-8", "replace")
+def find_child(node: FdtNode, name: str) -> FdtNode | None:
+    for child in node.children:
+        if child.name == name:
+            return child
+    return None
+
+
+def walk(node: FdtNode):
+    yield node
+    for child in node.children:
+        yield from walk(child)
+
+
+def find_path(root: FdtNode, path: str) -> FdtNode | None:
+    if path == "/":
+        return root
+    node: FdtNode | None = root
+    for part in [p for p in path.split("/") if p]:
+        if node is None:
+            return None
+        node = find_child(node, part)
+    return node
+
+
+def symbols_of(root: FdtNode) -> dict[str, str]:
+    symbols_node = find_child(root, "__symbols__")
+    if symbols_node is None:
+        return {}
+    return {label: prop_first(value) for label, value in symbols_node.props.items()}
+
+
+def compatibles_of(root: FdtNode) -> set[str]:
+    result: set[str] = set()
+    for node in walk(root):
+        if "compatible" in node.props:
+            result.update(prop_strings(node.props["compatible"]))
+    return result
+
+
+def overlay_info(root: FdtNode, base_root: FdtNode, label: str) -> dict:
+    base_symbols = symbols_of(base_root)
+    fixups_node = find_child(root, "__fixups__")
+    fixups: dict[str, list[list[str]]] = {}
+    if fixups_node is not None:
+        for fixup_label, value in fixups_node.props.items():
+            fixups[fixup_label] = [entry.split(":") for entry in prop_strings(value)]
+
+    root_fragments = [c for c in root.children if c.name.startswith("fragment@")]
+    all_fragment_nodes = sum(1 for n in walk(root) if n.name.startswith("fragment@"))
+    all_overlay_nodes = sum(1 for n in walk(root) if n.name == "__overlay__")
+
+    resolved_targets: list[tuple[str, str]] = []
+    unresolved_fragments: list[str] = []
+    for fragment in root_fragments:
+        target: str | None = None
+        if "target-path" in fragment.props:
+            target_path = prop_first(fragment.props["target-path"])
+            if find_path(base_root, target_path) is not None:
+                target = f"path:{target_path}"
+            else:
+                unresolved_fragments.append(f"{fragment.name} target-path={target_path!r} missing in base")
+        matching_labels: list[str] = []
+        for fixup_label, entries in fixups.items():
+            for parts in entries:
+                if len(parts) >= 2 and parts[0] == f"/{fragment.name}" and parts[1] == "target":
+                    matching_labels.append(fixup_label)
+        if matching_labels:
+            found = [lab for lab in matching_labels if lab in base_symbols]
+            if found:
+                target = found[0]
+            else:
+                unresolved_fragments.append(
+                    f"{fragment.name} target label(s) {matching_labels} missing in base /__symbols__"
+                )
+        if target is None and not matching_labels and "target-path" not in fragment.props:
+            unresolved_fragments.append(f"{fragment.name} has neither target label fixup nor target-path")
+        if target is not None:
+            resolved_targets.append((fragment.name, target))
+
+    missing_fixup_labels: list[str] = []
+    bad_fixup_paths: list[str] = []
+    total_fixup_entries = 0
+    for fixup_label, entries in fixups.items():
+        if fixup_label not in base_symbols:
+            missing_fixup_labels.append(fixup_label)
+        for parts in entries:
+            total_fixup_entries += 1
+            if not parts or find_path(root, parts[0]) is None:
+                bad_fixup_paths.append(f"{fixup_label}:{'/'.join(parts)}")
+    if unresolved_fragments:
+        fail(f"{label}: unresolved overlay root fragments: {unresolved_fragments}")
+    if missing_fixup_labels:
+        fail(f"{label}: overlay fixup labels missing from base /__symbols__: {sorted(set(missing_fixup_labels))}")
+    if bad_fixup_paths:
+        fail(f"{label}: overlay fixup entries reference missing paths: {bad_fixup_paths[:10]}")
+
+    overlay_compatibles: set[str] = set()
+    for node in walk(root):
+        if node.name == "__overlay__":
+            for child in node.children:
+                if "compatible" in child.props:
+                    overlay_compatibles.update(prop_strings(child.props["compatible"]))
+    return {
+        "root_fragments": len(root_fragments),
+        "all_fragment_nodes": all_fragment_nodes,
+        "all_overlay_nodes": all_overlay_nodes,
+        "resolved_targets": resolved_targets,
+        "total_fixup_entries": total_fixup_entries,
+        "overlay_compatibles": overlay_compatibles,
+        "base_symbols": base_symbols,
+    }
+
+
+def collect_dt_heaps(base_root: FdtNode) -> dict[str, str]:
+    heaps: dict[str, str] = {}
+    for node in walk(base_root):
+        compatible = prop_strings(node.props.get("compatible", b""))
+        if not any(c.startswith("mediatek,dmaheap-mtk-sec-") for c in compatible):
+            continue
+        heap_name = prop_first(node.props.get("heap-name", b""))
+        align_name = prop_first(node.props.get("region-heap-align-name", b""))
+        if heap_name:
+            heaps[heap_name] = node.name
+        if align_name:
+            heaps[align_name] = node.name
+    return heaps
 
 
 def check_required(path: Path) -> bytes:
@@ -105,6 +341,10 @@ def check_required(path: Path) -> bytes:
         fail(f"empty artifact: {path}")
     print(f"OK   {path.name}: {len(data)} bytes sha256={sha256(data)}")
     return data
+
+
+def align_up(value: int, alignment: int) -> int:
+    return (value + alignment - 1) // alignment * alignment
 
 
 def main() -> int:
@@ -161,6 +401,23 @@ def main() -> int:
         "CONFIG_MTK_FPSGO_V3=y",
         "CONFIG_MTK_ECCCI_DRIVER=y",
         "CONFIG_DEBUG_INFO_NONE=y",
+        "CONFIG_DMABUF_HEAPS=y",
+        "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y",
+        "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=y",
+        "CONFIG_MTK_SECURE_MEM_SUPPORT=y",
+        "CONFIG_MTK_PROT_MEM_SUPPORT=y",
+        "CONFIG_MTK_PROT_MEM_SSHEAP_V2=y",
+        "CONFIG_TOUCHSCREEN_FOCALTECH_FT3418=y",
+        "CONFIG_TOUCHSCREEN_GOODIX_GT9886=y",
+        "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=y",
+        "CONFIG_FPC_FINGERPRINT=y",
+        "CONFIG_GOODIX_FINGERPRINT=y",
+        "CONFIG_NFC_CHIP_SUPPORT=y",
+        "CONFIG_NFC_ST21NFC=y",
+        "CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=y",
+        "CONFIG_DEVICE_MODULES_PHY_MTK_UFS=y",
+        "CONFIG_DRM_PANEL_ROSEMARY_S6E8FC0=y",
+        "CONFIG_DRM_MEDIATEK_V2=y",
     ]
     for line in required_config:
         if line not in config_lines:
@@ -175,14 +432,59 @@ def main() -> int:
     dtbo = check_required(dts_dir / "rosemary.dtbo")
     dtb_info = parse_fdt(dtb, "mt6785.dtb")
     dtbo_info = parse_fdt(dtbo, "rosemary.dtbo")
-    compat = nice(dtb_info["root_props"].get("compatible", b""))
-    model = nice(dtb_info["root_props"].get("model", b""))
-    print(f"mt6785.dtb: model={model!r} compatible={compat!r} fragments={len(dtb_info['fragments'])}")
-    print(f"rosemary.dtbo: root_props={sorted(dtbo_info['root_props'])} fragments={dtbo_info['fragments'][:8]} count={len(dtbo_info['fragments'])}")
+    dtb_root = dtb_info["root"]
+    dtbo_root = dtbo_info["root"]
+    compat = nice(dtb_root.props.get("compatible", b""))
+    model = nice(dtb_root.props.get("model", b""))
+    base_symbols = symbols_of(dtb_root)
+    print(
+        f"mt6785.dtb: model={model!r} compatible={compat!r} "
+        f"nodes={dtb_info['node_count']} props={dtb_info['prop_count']} symbols={len(base_symbols)}"
+    )
     if STOCK_BASE_COMPATIBLE not in compat:
-        print(f"COMPAT-WARN: mt6785.dtb compatible lacks stock string {STOCK_BASE_COMPATIBLE!r}")
-    if not dtbo_info["fragments"]:
-        fail("rosemary.dtbo has no fragment/overlay nodes")
+        warn(f"mt6785.dtb compatible lacks stock string {STOCK_BASE_COMPATIBLE!r}")
+
+    ov = overlay_info(dtbo_root, dtb_root, "rosemary.dtbo")
+    print(
+        f"rosemary.dtbo: root_fragments={ov['root_fragments']} "
+        f"overlay_nodes={ov['all_overlay_nodes']} fragment_named_nodes={ov['all_fragment_nodes']} "
+        f"props={dtbo_info['prop_count']} base_symbols={len(ov['base_symbols'])}"
+    )
+    print(
+        f"Overlay resolution: root_fragments_resolved={len(ov['resolved_targets'])}/"
+        f"{ov['root_fragments']} fixup_entries={ov['total_fixup_entries']} "
+        f"targets={[target for _, target in ov['resolved_targets']]}"
+    )
+    if ov["root_fragments"] == 0:
+        fail("rosemary.dtbo has no root-level fragment nodes")
+    missing_stock_targets = sorted(STOCK_OVERLAY_TARGET_LABELS - set(base_symbols))
+    if missing_stock_targets:
+        warn(
+            f"stock overlay target labels absent from new base ({len(missing_stock_targets)}): "
+            f"{missing_stock_targets}"
+        )
+
+    dt_heaps = collect_dt_heaps(dtb_root)
+    dynamic_heaps = set(DYNAMIC_SYSTEM_HEAPS) if "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y" in config_lines else set()
+    available_heaps = set(dt_heaps) | dynamic_heaps
+    missing_heaps = sorted(EXPECTED_DMABUF_HEAPS - available_heaps)
+    print(f"DMA heaps from DT: {sorted(dt_heaps)}")
+    print(f"DMA heaps dynamic: {sorted(dynamic_heaps)}")
+    if missing_heaps:
+        warn(
+            f"DMA heap names referenced by stock vendor gralloc or 6.6 kernel drivers "
+            f"but not registered by current DT/config: {missing_heaps}"
+        )
+    if "CONFIG_ION=y" not in config_lines and "CONFIG_MTK_ION=y" not in config_lines:
+        warn(
+            "legacy ION is absent from the 6.6 config (stock has CONFIG_ION=y, CONFIG_MTK_ION=y); "
+            "vendor/system libs import ion_open/mt_ion_open and open /dev/ion"
+        )
+    if "CONFIG_MTK_CAM_SECURITY_SUPPORT=y" not in config_lines:
+        warn(
+            "CONFIG_MTK_CAM_SECURITY_SUPPORT is not enabled; SSMR 2D_FR enable string in "
+            "memory_ssmr_module.c stays off and vendor gralloc references mtk_2d_fr_region/ion_sec_heap_2d_fr"
+        )
 
     dtbo_img = check_required(out / "dtbo.img")
     if len(dtbo_img) < 32:
@@ -227,13 +529,45 @@ def main() -> int:
             "version": table_version,
         }[key]
         if actual != ref:
-            print(f"COMPAT-WARN: dtbo.img {key}={actual} differs from stock reference {ref}")
+            warn(f"dtbo.img {key}={actual} differs from stock reference {ref}")
     print(f"dtbo.img file size={len(dtbo_img)}; stock reference header total_size={STOCK_DTBO_REFERENCE['total_size']}")
+    if len(dtbo_img) < STOCK_BOOT_REFERENCE["dtbo_partition_size"]:
+        print(
+            f"NOTE dtbo.img is not padded to stock DTBO partition size "
+            f"{STOCK_BOOT_REFERENCE['dtbo_partition_size']} bytes"
+        )
+
+    ref = STOCK_BOOT_REFERENCE
+    page = ref["page_size"]
+    if page <= 0:
+        fail("internal error: invalid reference page size")
+    kernel_offset = ref["kernel_offset"]
+    ramdisk_offset = align_up(kernel_offset + len(image_gz), page)
+    dtb_offset = align_up(ramdisk_offset + ref["ramdisk_size"], page)
+    aligned_end = align_up(dtb_offset + ref["dtb_size"], page)
+    headroom = ref["partition_size"] - aligned_end
+    print(
+        "Boot v2 fit check (stock page/ramdisk/DT-table reference): "
+        f"Image.gz={len(image_gz)} kernel_offset={kernel_offset} "
+        f"ramdisk_offset={ramdisk_offset} dtb_offset={dtb_offset} "
+        f"aligned_end={aligned_end} headroom={headroom} bytes ({headroom / 1048576:.3f} MiB)"
+    )
+    if headroom < 0:
+        fail("Image.gz + stock ramdisk + stock DT table does not fit 64 MiB boot partition")
+    if len(image_gz) > ref["kernel_size"]:
+        warn(
+            f"new Image.gz ({len(image_gz)} bytes) exceeds stock boot kernel section "
+            f"({ref['kernel_size']} bytes) by {len(image_gz) - ref['kernel_size']} bytes; "
+            "boot v2 repack/DT-table layout and bootloader acceptance are unverified"
+        )
+    else:
+        warn("boot v2 repack/DT-table layout and bootloader acceptance remain unverified")
 
     ko_files = sorted(p for p in out.rglob("*.ko") if p.is_file())
     print(f"Built .ko files under out/: {len(ko_files)}")
     for p in ko_files[:20]:
         print(f"  {p.relative_to(out)}")
+    print(f"Compatibility warnings: {WARNINGS}")
     print("STATIC VALIDATION PASSED (format/config only; boot compatibility NOT proven)")
     return 0
 
