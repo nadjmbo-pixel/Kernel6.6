@@ -48,7 +48,9 @@ Other module metadata files:
 Notes:
 
 - `modules.load` references `gf_spi.ko`, but that file is **not present** in
-  `/vendor/lib/modules`. This is an unresolved fingerprint-module gap.
+  `/vendor/lib/modules`. The 6.6 tree has built-in FPC/Goodix fingerprint
+  drivers and matching DT nodes (see `COMPATIBILITY_REPORT.md` and §3.1), but
+  the missing vendor module is still an unresolved runtime/integration gap.
 - All `.ko` files carry the original MIUI 14 stock kernel vermagic
   `4.19.191-perf-g83a4fd2b1ed4`, while the supplied boot image kernel reports
   `4.19.325-hyperkernel_01820261209`. That mismatch is itself suspicious for
@@ -74,7 +76,14 @@ The vendor init scripts explicitly `insmod` the modules from
 - `vendor/etc/init/init.connfem.rc:2`: `insmod .../connfem.ko`
 - `vendor/etc/init/init.udc_lib.rc:2`: `insmod .../udc_lib.ko`
 - `vendor/bin/init.insmod.sh` implements `insmod` / `modprobe` over
-  `/vendor/lib/modules/modules.load`.
+  `/vendor/lib/modules/modules.load`; it has no `set -e`, so failed module
+  loads do not abort the script. No vendor init script was found with
+  `wait_for` on `/dev/ion` or `/dev/dma_heap/*`.
+- Vendor `ueventd.rc` expects `/dev/st21nfc 0660 nfc radio` (line 60),
+  `/dev/ion 0666 system graphics` (line 142), and `/dev/touch 0660 root
+  system` (line 145). Fingerprint init chmods `/dev/goodix_fp`; touch
+  feature init chowns `/dev/xiaomi-touch`. Missing device nodes would break
+  or degrade the corresponding services rather than stop init itself.
 
 ## 3. Linux 6.6 target configuration and built-in replacements
 
@@ -84,8 +93,10 @@ enabled drivers into `Image.gz`. Relevant settings:
 - `CONFIG_MODULES=y`, `CONFIG_MODULE_UNLOAD=y`, `CONFIG_MODVERSIONS=y`
 - `CONFIG_MODULE_SIG=y`, `CONFIG_MODULE_SIG_PROTECT=y` (no module signature
   keys from the ROM; vendor `.ko` files cannot be signed for this build)
-- `CONFIG_LTO_CLANG_THIN=y`, `CONFIG_CFI_CLANG=y`, `CONFIG_DEBUG_INFO_BTF=y`,
-  `CONFIG_SHADOW_CALL_STACK=y`, `CONFIG_MODULE_ALLOW_BTF_MISMATCH=y`
+- `CONFIG_LTO_CLANG_THIN=y`, `CONFIG_CFI_CLANG=y`,
+  `CONFIG_SHADOW_CALL_STACK=y`; the built `.config` has
+  `CONFIG_DEBUG_INFO_NONE=y` because the cloud compile-only override disables
+  DWARF/BTF, so `CONFIG_DEBUG_INFO_BTF` is not present in built output
 - `CONFIG_KSU=y`
 - `CONFIG_WLAN_DRV_BUILD_IN=y`, `CONFIG_MTK_COMBO=y`,
   `CONFIG_MTK_COMBO_CHIP_CONSYS_6785=y`, `CONFIG_MTK_COMBO_WIFI=y`,
@@ -94,7 +105,22 @@ enabled drivers into `Image.gz`. Relevant settings:
   `CONFIG_MTK_FM_CHIP="MT6631_FM"`
 - `CONFIG_MTK_FPSGO_V3=y`
 - `CONFIG_MTK_ECCCI_DRIVER=y`, `CONFIG_MTK_ECCCI_C2K=y`
-- `CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`
+- `CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`,
+  plus built-in `CONFIG_FPC_FINGERPRINT=y` and
+  `CONFIG_GOODIX_FINGERPRINT=y`
+- Built-in touch: `CONFIG_TOUCHSCREEN_FOCALTECH_FT3418=y`,
+  `CONFIG_TOUCHSCREEN_GOODIX_GT9886=y`,
+  `CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=y`
+  (stock used `CONFIG_TOUCHSCREEN_FTS=y`, `CONFIG_TOUCHSCREEN_GOODIX_GTX8=y`)
+- NFC: `CONFIG_NFC_CHIP_SUPPORT=y`, `CONFIG_NFC_ST21NFC=y` while
+  `# CONFIG_NFC is not set` (standalone `st21nfc` misc driver built-in)
+- UFS: `CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=y`,
+  `CONFIG_DEVICE_MODULES_PHY_MTK_UFS=y`, `CONFIG_SCSI_UFS_CRYPTO=y`; stock's
+  `CONFIG_SCSI_UFS_FEATURE=y`, `CONFIG_SCSI_UFS_HPB=y`,
+  `CONFIG_SCSI_UFS_TW=y` are absent from built config
+- Legacy ION: no `CONFIG_ION`/`CONFIG_MTK_ION` and zero ION driver
+  implementation in the pinned trees (only headers remain); DMA-heap config
+  has `CONFIG_DMABUF_HEAPS=y`, `CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y`
 - `CONFIG_MTK_MET` is not set / absent from the defconfig.
 
 Kernel root `Makefile` integration:
@@ -125,7 +151,21 @@ Kernel root `Makefile` integration:
 | `udc_lib.ko` | Device-modules ECCCI has `eccci/udc/udc.o` built under `CONFIG_MTK_ECCCI_DRIVER=y`; `mediatek_modules/udc` (`udc_lib.o`) is not integrated in kernel Makefile | Vendor module cannot load. Whether the built-in ECCCI UDC provides the same `register_udc_functions`/modem service interface is unverified. |
 | `met.ko` | `CONFIG_MTK_MET` not enabled; `mediatek_modules/met_drv_v3` not integrated | No built-in replacement configured. Vendor module cannot load. Minimal module (`printk`/`module_layout` only), but runtime consumers unverified. |
 | `mi_memory.ko` | No matching `CONFIG_MI_MEMORY` or source integration found in inspected 6.6 trees | **Missing replacement.** Vendor module requires 4.19 symbol versions including Xiaomi-specific UFS hooks (`ufshcd_read_desc_mi`, `send_ufs_hba_data`, `ufs_read_desc_param`) and cannot load into 6.6. |
-| `gf_spi.ko` (modules.load only) | File absent from ROM vendor modules; 6.6 fingerprint support is generic/`NA` selection | **Unresolved gap** for fingerprint hardware; must inspect device/product files before any boot claim. |
+| `gf_spi.ko` (modules.load only) | File absent from ROM vendor modules; new base has `fpc_tee@0` (`fpc,fpc_spi`), `fpsensor_fp_eint` and `fpsensor_finger` (`mediatek,fingerprint`, `mediatek,goodix-fp`); built-in `CONFIG_FPC_FINGERPRINT=y` and `CONFIG_GOODIX_FINGERPRINT=y` with `goodix_fp` misc device and FPC driver | **Unresolved runtime/integration gap**: built-in paths exist, but actual sensor variant and HAL/device-node parity (`/dev/goodix_fp`, FPC ABI) are unverified. |
+
+### 3.1 Additional built-in interfaces relevant to module/device-node parity
+
+These are not loadable `.ko` replacements, but they are part of the kernel
+boundary that vendor init/userspace expects:
+
+| Interface | 6.6 built-in/config | Stock/ROM expectation | Assessment |
+|---|---|---|---|
+| Legacy ION | No `CONFIG_ION`/`CONFIG_MTK_ION`; no ION driver implementation in pinned trees; DMA heaps built (`mtk_system_heap`, `mtk_sec_heap`) | Stock `CONFIG_ION=y`, `CONFIG_MTK_ION=y`; vendor ueventd creates `/dev/ion`; gralloc/codec depend on `libion.so`/`libion_mtk.so` | **Hard blocker/high risk** until DMA-heap fallback or a tested shim/port is proven; see `COMPATIBILITY_REPORT.md` §5. |
+| Touch | `focaltech-ft3418.c` + `GT9886` + `xiaomi_touch`, config for FT3418/GT9886/Xiaomi feature; DT `touchscreen@38` + `goodix-gtx8@5d` | Stock uses `focaltech_touch` (`CONFIG_TOUCHSCREEN_FTS=y`) + Goodix GTX8; vendor touchfeature expects `/dev/xiaomi-touch` and sysfs `fod_status` | Variant/driver binding parity unverified. |
+| Fingerprint | Built-in FPC and Goodix drivers; `goodix_fp` misc device; DT FPC/Goodix nodes | Vendor HAL expects `/dev/goodix_fp`; `gf_spi.ko` absent from ROM; stock built FPC/Goodix drivers too | Built-in coverage improved, runtime probe/HAL ABI unverified. |
+| NFC | Standalone `st21nfc` built-in (`CONFIG_NFC_ST21NFC=y`, `CONFIG_NFC` off); DT `st21nfc@8` (`st,st21nfc`) | Stock DT has MTK NFC nodes (`mediatek,nfc-gpio-v2`, `mt6382_nfc`); vendor `init.stnfc.rc` starts NFC HAL for rosemary and ueventd expects `/dev/st21nfc` | Hardware/HAL ioctl parity unverified. |
+| UFS | `DEVICE_MODULES_SCSI_UFS_MEDIATEK` + `DEVICE_MODULES_PHY_MTK_UFS` built-in; DT `uhshci@11270000`, `ufs-phy@11fa0000` | Stock enables MTK UFS + `SCSI_UFS_FEATURE`/`HPB`/`TW`; `mi_memory.ko` expects Xiaomi UFS hooks | Boot-critical; feature parity and Xiaomi hooks missing/unverified. |
+| Display | DRM MediaTek V2 + rosemary panel driver; DT `dsi@14014000`/`panel@0`; chosen LCM `k7_38_0c_0a...` | Stock uses `CONFIG_MTK_FB=y` (DRM off); stock overlay chosen LCM `nt35695...` | Panel/display stack parity unverified. |
 
 ## 4. Conclusion
 
@@ -133,11 +173,15 @@ Kernel root `Makefile` integration:
   vermagic `4.19.191-perf-g83a4fd2b1ed4`. Linux 6.6 cannot load these modules
   as-is; in addition the 6.6 build has no `=m` outputs and enables
   `MODULE_SIG_PROTECT`, `CFI_CLANG`, and thin LTO.
-- Init scripts will still attempt `insmod` at boot. Failures may be tolerated
-  for drivers that are built in, but that behavior is not verified on a phone.
-- `mi_memory`, `met` (enabled state), `udc_lib` parity, and `gf_spi` are
-  concrete module gaps that must be resolved or explicitly accepted before any
-  boot/flash decision.
+- Init scripts will still attempt `insmod` at boot (`vendor/bin/init.insmod.sh`
+  has no `set -e`). Failures may be tolerated for drivers that are built in,
+  but that behavior is not verified on a phone.
+- `mi_memory`, `met` (enabled state), `udc_lib` parity, and the absent
+  `gf_spi` module remain concrete module gaps. Built-in FPC/Goodix,
+  FT3418/GT9886 touch, ST21NFC and MTK UFS paths improve static coverage, but
+  none are device-tested; legacy ION is absent while vendor libraries and
+  gralloc still import `libion`/`libion_mtk` and require `/dev/ion` or missing
+  secure DMA-heap nodes.
 - **Status: module ABI compatibility is BLOCKED for a direct 6.6 swap; only
   compiled-in replacement paths exist for some subsystems and none are
   device-tested.**

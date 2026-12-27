@@ -2,14 +2,16 @@
 
 ## Decision
 
-**BLOCKED / NO-GO for flashing or packaging.** The 6.6 source tree and build
-system are identifiable and a cloud compile is being validated separately
+**BLOCKED / NO-GO for flashing or packaging.** The 6.6 source tree and cloud
+compile pipeline are identifiable and a compile-only cloud build succeeds
 (see `reports/BUILD_REPORT.md`), but compatibility with the owner's actual ROM
 is not established. No `NBKERNEL-rosemary-6.6.zip` boot package should be
 produced, and no device-side action should be taken.
 
-Compilation result does not equal bootability. This ROM has several concrete
-mismatches that require analysis/porting and real-device testing first.
+Compilation result does not equal bootability. Static analysis now shows
+concrete blockers in legacy ION/DMA-heap coverage, DMA-heap DT registration,
+DTB/DTBO structure, vendor modules, and unverified hardware/HAL variants.
+Real-device testing and a verified restore path are prerequisites for any GO.
 
 ## Evidence
 
@@ -24,10 +26,10 @@ mismatches that require analysis/porting and real-device testing first.
 - The device/vendor repos are LineageOS 24 `rosemary` configs for the MIUI 14
   Android 12 binary base (`proprietary-files.txt` references
   `V14.0.17.0.TFFMIXM`), not a HyperOS 4 Android 17 vendor bring-up.
-- This is a known hybrid-ROM pattern, but it means an AOSP/Lineage 6.6 kernel
-  bring-up cannot assume a matching Android 17 vendor HAL contract, and a
-  kernel built for the Lineage base is not automatically compatible with the
-  HyperOS 4 system/vendor combination.
+- This hybrid-ROM pattern means an AOSP/Lineage 6.6 kernel bring-up cannot
+  assume a matching Android 17 vendor HAL contract, and a kernel built for
+  the Lineage base is not automatically compatible with the HyperOS 4
+  system/vendor combination.
 
 ### 2. Boot image is already custom (TWRP ramdisk + 4.19.325 hyperkernel)
 
@@ -47,82 +49,350 @@ Supplied `boot.img` is not an untouched stock Xiaomi boot image:
 - No untouched stock boot/recovery image is verified in this workspace, so a
   safe restore plan for a boot experiment is not yet established.
 
-### 3. Boot header / DTB / DTBO repack path is unverified
+### 3. Boot header / DTB / DTBO layout and content differ
 
-- Stock `boot.img` kernel section contains gzip kernel + appended base FDT
-  (168,385 B) + overlay FDT (50,448 B).
-- Boot header dtb section is a **DT table** (`0xd7b7ab1e`, big-endian fields,
-  total size 168,449, 1 entry at offset 64, size 168,385) wrapping the same
-  base FDT; it is not just a bare FDT blob.
-- `dtbo.img` is a DTBO table v0 with one 50,448-byte overlay at offset 64,
-  identical to the overlay appended in the boot kernel; file is 8 MiB padded.
+#### Boot layout arithmetic
+
+Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
+
+- kernel section: `16,670,459` bytes; ramdisk offset `16,672,768`, size
+  `39,688,659`; DT table offset `56,363,008`, size `168,449`; aligned end
+  `56,532,992`; 64 MiB partition headroom `10,575,872` bytes (10.086 MiB).
+- Stock kernel section contains the gzip kernel plus appended base FDT
+  (168,385 B) and overlay FDT (50,448 B). Boot-header DT table is a **DT
+  table** (`0xd7b7ab1e`, big-endian fields, total size 168,449, one entry at
+  offset 64, size 168,385) wrapping the same base FDT; it is not a bare FDT.
+- `dtbo.img` is a DT table v0 with one 50,448-byte overlay at offset 64,
+  identical to the overlay appended in the boot kernel; the file is 8 MiB
+  padded (`8,388,608` bytes).
+- With the new `Image.gz` (19,532,319 B) and existing stock ramdisk/DT-table
+  reference: kernel offset 2,048; ramdisk offset 19,535,872; DT table offset
+  59,226,112; aligned end 59,396,096; **headroom 7,712,768 B (7.355 MiB)**
+  under 64 MiB. The new `Image.gz` exceeds the stock kernel section by
+  2,861,860 B, so a boot v2 repack and its DT-table layout are not verified.
 - Linux 6.6 upstream `build.sh` produces `Image.gz`, `mt6785.dtb`, and a
   freshly packed `dtbo.img` from `mt6785.dts` + `rosemary.dtso`. The device
   `BoardConfig.mk` expects boot header v2, pagesize 2048, base
   `0x40078000` + kernel offset `0x8000` = `0x40080000`, tags `0x4bc80000`,
   `BOARD_KERNEL_IMAGE_NAME=Image.gz`, `BOARD_KERNEL_SEPARATED_DTBO=true`.
-- However the upstream `build.sh` AnyKernel3 path copies a raw `dtb` into
-  `$SPLITIMG/dtb` and injects it before `write_boot`. That path has **not**
-  been verified to produce the DT table header layout, the appended FDT
-  layout, or a boot image matching this hybrid TWRP/hyperkernel image. It must
-  not be used to produce a package until repack validation succeeds.
-- The 6.6 DTS (`mt6785.dts` 209 B + `mt6785.dtsi` 148,572 B, `rosemary.dtso`
-  14,461 B) must be compared node-by-node against the stock DTB/overlay.
-  Compilation of DTB/DTBO is not proof that regulators, power domains, IOMMU,
-  storage, display, camera, modem, or charging bind correctly at runtime.
-- Concrete DTS discrepancy found: the stock base FDT root has
-  `model = "MT6785"`, `compatible = "mediatek,MT6785"` (uppercase), while the
-  6.6 `mt6785.dts` declares `model = "MediaTek MT6785"`,
-  `compatible = "mediatek,mt6785"` (lowercase). The stock overlay FDT parses
-  as 50,448 bytes with 148 `fragment@`/`__overlay__` nodes covering
-  board/touch/charging/camera details; the 6.6 `rosemary.dtso` source is
-  only 14,461 bytes with 28 `&` target overrides. This machine-compatible and
-  overlay content delta must be resolved before DTB/DTBO packaging.
-- The project's cloud `mkdtboimg.py` creates a v0 DT table with blobs aligned
-  to `page_size` (entry offset 2048), whereas the stock `dtbo.img` header has
-  `total_size=50,512`, entry size `50,448` at offset `64`, page size 2048,
-  version 0, inside an 8 MiB partition image. The generated `dtbo.img` is also
-  not padded to the 8 MiB `BOARD_DTBOIMG_PARTITION_SIZE`; bootloader
-  acceptance of the offset/size difference is unverified.
+- Upstream `build.sh` AnyKernel3 path copies a raw `dtb` into `$SPLITIMG/dtb`
+  and injects it before `write_boot`; upstream AnyKernel3 `write_boot` also
+  automatically calls `flash_generic dtbo`, and `build.sh` copies `dtbo.img`
+  into the zip. Packaging with upstream defaults would replace the `dtbo`
+  partition and conflicts with project rules; it must be customized or
+  explicitly approved before use.
+- The generated `dtbo.img` is a valid DTBO v0 table but has
+  `total_size=18,432`, entry size `15,985` at offset `2,048`; it is not
+  padded to the 8 MiB `BOARD_DTBOIMG_PARTITION_SIZE`. Bootloader acceptance
+  of the offset/size/unpadded difference is unverified.
+
+#### Base FDT differences (stock vs 6.6)
+
+- Stock base FDT: 168,385 B, 865 nodes, 3,932 properties, 313
+  `__symbols__` entries; root `model = "MT6785"`,
+  `compatible = "mediatek,MT6785"` (uppercase), 588 root children.
+- 6.6 `mt6785.dtb`: 147,534 B, 627 nodes, 3,607 properties, 418
+  `__symbols__` entries; root `model = "MediaTek MT6785"`,
+  `compatible = "mediatek,mt6785"` (lowercase), 95 root children. The
+  uppercase-compatible mismatch remains a compatibility warning.
+- Source sizes: `mt6785.dts` 209 B + `mt6785.dtsi` 148,572 B;
+  `rosemary.dtso` 14,461 B. Compilation of these files is not proof that
+  regulators, power domains, IOMMU, storage, display, camera, modem, charging
+  or touch bind correctly at runtime.
+- Compatible sets: stock base has 612 strings, new base 265; 140 are common,
+  472 stock-only and 125 new-only.
+
+#### Overlay FDT differences (stock vs 6.6)
+
+Exact FDT walk (the earlier "148 fragment nodes / 28 `&` overrides" wording
+was imprecise):
+
+- Stock overlay FDT: 50,448 B, 363 nodes, 1,127 properties, 69 root children,
+  123 `__symbols__` entries; **74 `fragment@` nodes / 74 `__overlay__`
+  nodes** (66 root-level + 8 nested), 49 `__fixups__` labels. All 49 labels
+  resolve in the stock base's 313 symbols.
+- 6.6 `rosemary.dtbo`: 15,985 B, 70 nodes, 255 properties, 25 symbols;
+  **14 `fragment@` nodes / 14 `__overlay__` nodes** (11 root-level + 3
+  nested), 11 `__fixups__` labels and 12 fixup entries. All 11 root fragments
+  resolve against the new base's 418 symbols (10 via label targets plus one
+  `target-path = "/"`), and all 12 fixup entries resolve.
+- **18 stock overlay fixup labels are absent from the new base:**
+  `dsi_te`, `gpio_usage_mapping`, `i2c1`, `i2c8`, `irq_nfc`, `irtx_pwm`,
+  `main_pmic`, `msdc1_ins`, `mt6360_pmu`, `mt_pmic_vfp_ldo_reg`,
+  `mt_pmic_vtp_ldo_reg`, `pmic_clock_buffer_ctrl`, `smart_pa`,
+  `subpmic_pmu_eint`, `tcpc_pd`, `thermal_message`, `touch`, `xiaomi_touch`.
+- Stock overlay has 40 distinct `compatible` strings; the new overlay has
+  10. **32 stock overlay compatibles have no counterpart in the new overlay:**
+  19 of those appear elsewhere in the new base (for example camera sensor/CCU
+  nodes, `fpc,fpc_spi`, `goodix,gt9885`, `awinic,aw87xxx_pa`, `ir,ir_spi`,
+  `xiaomi,wl2866d`), while **13 are absent from both the new overlay and the
+  new base**: `focaltech,fts`, `mediatek,CAMERA_MAIN_AF`,
+  `mediatek,adc_channel`, `mediatek,ccu_sensor_i2c_7_hw`,
+  `mediatek,i2c_lcd_bias`, `mediatek,mtk-usb`, `mediatek,nfc`,
+  `mediatek,subpmic`, `mediatek,subpmic_ldo`, `mediatek,subpmic_pmic`,
+  `mediatek,usb_c_pinctrl`, `mediatek,usb_type_c`, `mediatek,vproc_buck`.
+- **Chosen/video properties:** the new overlay **does** include chosen video
+  properties (`atag,videolfb-fb_base_l=0x7bd20000`, `islcmfound=1`,
+  `islcm_inited=1`, `fps=6000`, `atag,videolfb-vramSize=0x022e0000`,
+  `atag,videolfb-lcmname="dsi_panel_k7_38_0c_0a_fhdp_video"`) and **does**
+  include LCM pin groups in `pio` (`lcd_bias_enp/enn`, `lcm_rst_out`,
+  `lcd_ldo18_out`, `lcm_ldo3_out`, `lcm_dsi_te`) referenced by `mtkfb`
+  pinctrl 0–10. Stock overlay instead sets
+  `atag,videolfb-lcmname="nt35695_fhd_dsi_cmd_truly_rt5081_drv"` with
+  `vramSize=0x017e8000` and empty `islcm_inited`; actual hardware panel
+  variant is not yet proven.
+- Stock overlay provides board-level `focaltech,fts` touch, `goodix,gt9885`,
+  `fpc,fpc_spi`, camera, sub-PMIC, USB Type-C, NFC and audio-PA nodes; the
+  6.6 tree moves some nodes into the base and omits/differs on others. The
+  DTBO delta must be reviewed node-by-node before packaging.
 
 ### 4. Vendor kernel modules cannot load into 6.6
 
-Full evidence is in `reports/MODULE_ABI_REPORT.md`.
+Full detail is in `reports/MODULE_ABI_REPORT.md`.
 
 - ROM `/vendor/lib/modules` has 11 `.ko` files, all vermagic
   `4.19.191-perf-g83a4fd2b1ed4 SMP preempt mod_unload modversions aarch64`
-  with 4.19 `__versions` CRCs. The supplied custom boot kernel is
-  4.19.325, so even the original hybrid boot image's module vermagic does not
-  match the ROM modules unless that kernel patches module checks.
-- Vendor init runs `insmod` on `fpsgo.ko`, `mi_memory.ko`, `wmt_drv.ko`,
-  `wlan_drv_gen4m.ko`, `bt_drv_connac1x.ko`, `connfem.ko`, `gps_drv.ko`,
-  `fmradio_drv_mt6631.ko`, `udc_lib.ko`.
-- 6.6 `rosemary_66_defconfig` builds 0 `=m` modules and all enabled drivers
-  built-in; its config sets `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG=y`,
-  `CONFIG_MODULE_SIG_PROTECT=y`, `CONFIG_LTO_CLANG_THIN=y`,
-  `CONFIG_CFI_CLANG=y`, `CONFIG_DEBUG_INFO_BTF=y`, and
-  `CONFIG_SHADOW_CALL_STACK=y`.
-- Built-in connectivity/FPSGO paths exist, but no device test shows their
-  userspace/sysfs/ioctl contracts match HyperOS/MIUI vendor services.
-- **Concrete gaps:** `mi_memory.ko` has no 6.6 source/config replacement in
-  the inspected trees and needs Xiaomi UFS symbol hooks; `met.ko` has no
-  enabled 6.6 driver; `udc_lib.ko` compatibility with the built-in ECCCI UDC
-  is unproven; `gf_spi.ko` is listed in `modules.load` but absent from the ROM
-  vendor modules and not configured by the 6.6 defconfig
-  (`CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`).
+  with 4.19 `__versions` CRCs. The supplied custom boot kernel is a 4.19.325
+  hyperkernel (and its own module vermagic is not verified against these
+  modules).
+- 6.6 `rosemary_66_defconfig` builds zero `=m` modules; all enabled drivers
+  are built-in. The built `.config` has `CONFIG_MODVERSIONS=y`,
+  `CONFIG_MODULE_SIG=y`, `CONFIG_MODULE_SIG_PROTECT=y`,
+  `CONFIG_LTO_CLANG_THIN=y`, `CONFIG_CFI_CLANG=y`,
+  `CONFIG_SHADOW_CALL_STACK=y`, and cloud-only `CONFIG_DEBUG_INFO_NONE=y`.
+- Vendor init still attempts `insmod`:
+  `init.mt6785.rc` on `boot` loads `fpsgo.ko` and `mi_memory.ko`;
+  `init.wmt_drv.rc`/`init.connfem.rc` load on `boot`; `init.wlan_drv.rc`,
+  `init.bt_drv.rc`, `init.gps_drv.rc` and `init.fmradio_drv.rc` load on
+  `vendor.connsys.driver.ready=yes|no`; `init.udc_lib.rc` loads on
+  `early-init`. `vendor/bin/init.insmod.sh` has no `set -e`, so failed
+  `insmod` commands do not abort the script, but the vendor `.ko` itself
+  still cannot bind to 6.6.
+- Built-in connectivity/FPSGO/ECCCI paths exist, but no device test shows
+  their sysfs/ioctl/device-node contracts match HyperOS/MIUI vendor services.
+- **Concrete replacement gaps:** `mi_memory.ko` has no 6.6 source/config
+  replacement in the inspected trees and needs Xiaomi UFS symbol hooks;
+  `met.ko` has no enabled 6.6 driver; `udc_lib.ko` parity with built-in ECCCI
+  UDC is unproven.
+- `gf_spi.ko` is listed in `/vendor/lib/modules/modules.load` but absent from
+  the ROM directory. The 6.6 build now has built-in FPC and Goodix
+  fingerprint drivers (`CONFIG_FPC_FINGERPRINT=y`,
+  `CONFIG_GOODIX_FINGERPRINT=y`) and matching DT nodes, but the 4.19 `.ko`
+  gap and runtime HAL/device-node parity remain unresolved.
 
-### 5. Kernel configuration / toolchain differences
+#### 4.1 Vendor init / device-node expectations (static)
 
-- Stock custom kernel: full LTO (`CONFIG_LTO_CLANG=y`), CFI off, module
-  signing off, manual KSU hook + legacy hook.
-- 6.6 target: thin LTO, `CONFIG_CFI_CLANG=y` (non-permissive),
-  `CONFIG_SHADOW_CALL_STACK=y`, `CONFIG_DEBUG_INFO_BTF=y`, module signing
-  protection enabled, KernelSU-Next build (`CONFIG_KSU=y`).
+- `vendor/etc/ueventd.rc`: `/dev/st21nfc 0660 nfc radio` (line 60),
+  `/dev/ion 0666 system graphics` (line 142), `/dev/touch 0660 root system`
+  (line 145). No vendor init `wait_for` on `/dev/ion` or `/dev/dma_heap/*`
+  was found; init does `wait_for_prop hwservicemanager.ready` in a few
+  scripts.
+- Fingerprint init: `init.mt6785.rc:490` runs `chmod 0666 /dev/goodix_fp`;
+  the fingerprint HAL rc runs `chmod 0644`/`chown system system` on
+  `/dev/goodix_fp` and chowns SPI sysfs attributes. Touch feature rc expects
+  `/dev/xiaomi-touch` and `/sys/class/touch/tp_dev/fod_status`.
+- NFC: `init.stnfc.rc` starts `nfc_hal_service` on `post-fs` when
+  `ro.boot.hwname=rosemary`; `ueventd.rc` expects `/dev/st21nfc`.
+- Core graphics/camera/media services (`vendor.gralloc-4-0`,
+  `vendor.hwcomposer-2-2`, `camerahalserver`, `media.c2`) have no explicit
+  shell-level `wait_for` for `/dev/ion`; they expect kernel/HAL device nodes
+  to exist when they start. Missing nodes would degrade or fail those
+  services rather than stop `init` itself, so a boot might reach some
+  userspace stages without proving the hardware stack works. Static evidence
+  cannot prove which services tolerate failure.
+
+### 5. Legacy ION / DMA-BUF heap blocker
+
+This is the largest newly confirmed incompatibility.
+
+#### Stock/new configuration and kernel implementation
+
+- Stock config: `CONFIG_ION=y`, `CONFIG_MTK_ION=y`,
+  `# CONFIG_MTK_ION_SEC_HEAP is not set`, `CONFIG_MTK_SSMR=y`.
+- 6.6 config: no `CONFIG_ION`/`CONFIG_MTK_ION` (or `CONFIG_MTK_SSMR`
+  symbol); `CONFIG_IONIC` is off; `CONFIG_DMABUF_HEAPS=y`,
+  `CONFIG_DMABUF_HEAPS_DEFERRED_FREE=y`, `CONFIG_DMABUF_HEAPS_PAGE_POOL=y`,
+  `CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y`,
+  `# CONFIG_DMABUF_HEAPS_SYSTEM is not set`,
+  `# CONFIG_DMABUF_HEAPS_DEBUG is not set`,
+  `# CONFIG_MTK_HANG_DETECT is not set`.
+- `find` over the pinned upstream checkouts found **zero** legacy ION driver
+  implementation files (`ion.c`, `ion_priv.h`, `ion_drv.c`, `ion_iommu.c`).
+  Only headers remain (`device-modules/include/linux/ion.h`,
+  `include/uapi/linux/ion.h`, selftest header); `kernel-6.6`'s
+  `drivers/staging/android` contains only ashmem, and `drivers/dma-buf/heaps`
+  has upstream `system_heap`/`cma_heap`, not an ION char-driver backend.
+  Names such as `mtk_drm_gem_ion_*`, `ISP_ion_*` in `System.map` are
+  internal/compatibility function names, not proof of a `/dev/ion` device.
+- No 6.6-compatible ION shim/port was found in the pinned trees. Upstream
+  Linux removed legacy ION; porting MTK's 4.19 ION heap/secure-heap/SSMR code
+  would require source not present in these checkouts plus substantial
+  dma-buf/6.6 API and reserved-memory work. This has not been attempted.
+
+#### Vendor/system userspace dependency on `/dev/ion`
+
+- `vendor/etc/ueventd.rc:142` creates `/dev/ion 0666 system graphics`;
+  `libion.so` exports legacy `ion_open`/`ion_close`/`ion_alloc`/
+  `ion_import`; `libion_mtk.so` exports `mt_ion_open`/`mt_ion_close` and
+  depends on `libion.so` and `libion_ulit.so`.
+- A raw string scan of top-level `.so` files found `ion_open` /
+  `mt_ion_open` / `/dev/ion` / `/dev/dma_heap/` in 32/24/11/2 files under
+  `vendor/lib64`, 25/20/4/2 under `vendor/lib`, 10/0/2/2 under
+  `system/system/lib64`, and 1/0/0/1 under `system_ext/lib64` (counts are
+  files containing the string, not ELF import counts).
+- ELF inspection of the vendor gralloc allocator and mapper
+  (`android.hardware.graphics.{allocator,mapper}@4.0-impl-mediatek.so`)
+  shows `DT_NEEDED` on `libdmabufheap.so`, `libion_mtk.so`, `libion.so`, and
+  undefined imports of `mt_ion_open`, `ion_import`, `ion_close`,
+  `ion_custom_ioctl`. Their strings request DMA-heap names `system`,
+  `system-uncached`, `mtk_mm`, `mtk_mm-uncached`, `mtk_prot_region`,
+  `mtk_2d_fr_region`, `mtk_svp_page-uncached`, `mtk_wfd_page-uncached` and
+  ION names `ion_sec_heap_protected`, `ion_sec_heap_wfd`,
+  `ion_sec_heap_2d_fr`, `ion_mm_heap`, with error/fallback strings such as
+  `No %s heap, ion name %s...`, `libdmabufheap allocation failed for %s
+  heap, falling back to system heap`, and `libdmabufheap fallback allocation
+  failed`.
+- `vendor/lib64/libcodec2_mtk_c2store.so` also has `DT_NEEDED` on
+  `libion.so`, `libion_mtk.so`, `libdmabufheap.so` and names `mtk_mm`,
+  `mtk_mm-uncached`, `mtk_svp_region-aligned`; other vendor libraries
+  reference `mtk_svp_region`, `mtk_prot_region`, `ion_mm_heap` and secure
+  heap names.
+- The HyperOS `system/system/lib64/libdmabufheap.so` has
+  `CheckIonSupport()` and `MapNameToIonHeap()` compiled as 12-byte stubs
+  (`bti c; mov w0, wzr; ret` => return false/0), contains `/dev/dma_heap/`,
+  and has no `/dev/ion` string or `libion` dependency. Thus the system-side
+  ION compatibility path is gone, while vendor gralloc and other vendor libs
+  still import ION APIs. Runtime fallback behavior is **unverified**.
+
+#### DMA-heap registration in the 6.6 build
+
+- Built-in `mtk_system_heap.c` registers dynamic aliases `system`,
+  `system-uncached`, `mtk_mm`, `mtk_mm-uncached` (subject to
+  `CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y`).
+- `mtk_sec_heap.c` parses `mediatek,dmaheap-mtk-sec-region` and
+  `mediatek,dmaheap-mtk-sec-page` DT nodes. The new `mt6785.dtsi` contains
+  five nodes, yielding nine names: `mtk_prot_region` +
+  `mtk_prot_region-aligned`, `mtk_svp_region` + `mtk_svp_region-aligned`,
+  `mtk_wfd_region` + `mtk_wfd_region-aligned`, `mtk_tui_region` +
+  `mtk_tui_region-aligned`, and `mtk_svp_page-uncached`.
+- **Missing from DT/config but referenced by kernel drivers and/or vendor
+  gralloc:** `mtk_2d_fr_region`, `mtk_2d_fr_region-aligned`,
+  `mtk_prot_page-uncached`, `mtk_wfd_page-uncached`. In-tree references
+  include `mtk_vcodec_util.c` (`mtk_wfd_page-uncached`), Mali protected
+  allocator / `iommu_test.c` (`mtk_prot_page-uncached`,
+  `mtk_2d_fr_region`), and `mtk_heap_debug.c`'s expected heap list (which
+  also lists `mtk_sapu_*` heaps; DMA-heap debug/hang-detect is off). Stock DTB
+  has an `ion-carveout-heap` node (`size 0xc000`, alignment `0x1000`) and
+  `ssmr-reserved-cma_memory`; the new base has `ssmr-reserved-cma_memory`
+  (`size 0x10000000`, alignment `0x1000000`) but no `ion-carveout-heap` or
+  the missing secure heap nodes.
+- `memory-ssmr-features` exists in both stock and new DTS with
+  `2d_fr-size = <0 0x8000000>`, `wfd-size`, `tui-size`, etc. In
+  `memory_ssmr_module.c`, `SSMR_FEAT_2D_FR` is enabled only under undefined
+  `CONFIG_MTK_CAM_SECURITY_SUPPORT` (not defined by any inspected Kconfig;
+  referenced only in #ifdefs), and `SSMR_FEAT_TUI` requires
+  `CONFIG_TRUSTONIC_TRUSTED_UI` or `CONFIG_BLOWFISH_TUI_SUPPORT`.
+- Built config relevant values: `CONFIG_MTK_SECURE_MEM_SUPPORT=y`,
+  `CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=y`, `CONFIG_MTK_PROT_MEM_SUPPORT=y`,
+  `CONFIG_MTK_PROT_MEM_SSHEAP_V2=y`, `CONFIG_MTK_CAMERA_MEM_SUPPORT=y`,
+  `# CONFIG_MTK_CAMERA_MEM_SECURE_SUPPORT is not set`,
+  `# CONFIG_MTK_CAM_SECURITY_SUPPORT is not set` (symbol absent),
+  `# CONFIG_TRUSTONIC_TEE_SUPPORT is not set`,
+  `# CONFIG_TRUSTONIC_TRUSTED_UI` absent,
+  `# CONFIG_MICROTRUST_TUI_DRIVER is not set`,
+  `# CONFIG_BLOWFISH_TUI_SUPPORT` absent, `CONFIG_MTK_TEE_GP_SUPPORT=y`,
+  `CONFIG_MICROTRUST_TEE_SUPPORT=y`. Stock also had
+  `CONFIG_MTK_CAM_SECURITY_SUPPORT` unset, so current 2D_FR/TUI gating is
+  not proven compatible with the vendor's ION-era secure-heap use.
+- Static consequence: even if graphics can allocate from `system`/`mtk_mm`,
+  protected/secure 2D-FR/WFD/camera paths require heaps and SSMR features that
+  are currently not registered/enabled, and legacy ION fallback has no kernel
+  backend. This is a hard compatibility blocker until resolved or proven
+  unnecessary for this ROM.
+
+### 6. Built-in driver coverage vs hardware variants
+
+- **Display:** new base has `dsi@14014000` (`mediatek,mt6785-dsi`) and
+  `panel@0` (`samsung,s6e8fc0-k7-38-0c-0a`); built config has
+  `CONFIG_DRM_PANEL_ROSEMARY_S6E8FC0=y`, `CONFIG_DRM_MEDIATEK_V2=y`. The panel
+  driver matches `samsung,s6e8fc0-k7-38-0c-0a`, `xiaomi,rosemary-s6e8fc0`,
+  `visionox,k7-44-06-0b`, `visionox,k7-44-0e-0b` and supports three panel
+  descriptions; the ROM has three `dsi_panel_k7_*_mi.xml` files. New overlay
+  chosen LCM name matches `k7_38_0c_0a`; stock overlay chosen name is
+  `nt35695_fhd_dsi_cmd_truly_rt5081_drv`. Stock config used `CONFIG_MTK_FB=y`
+  with `# CONFIG_DRM is not set`, whereas 6.6 uses DRM/KMS; actual panel
+  variant and full display-stack parity are unverified.
+- **Touch:** new base has `touchscreen@38` compatible `focaltech,ft3418`
+  (also `goodix-gtx8@5d` compatible `goodix,gt9885`, `goodix,gt9886`); new
+  config has `CONFIG_TOUCHSCREEN_FOCALTECH_FT3418=y`,
+  `CONFIG_TOUCHSCREEN_GOODIX_GT9886=y`,
+  `CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=y`,
+  `CONFIG_TOUCHSCREEN_COMMON=y` (`focaltech-ft3418.c` and `GT9886` built-in).
+  Stock config instead has `CONFIG_TOUCHSCREEN_FTS=y` (generic
+  `focaltech_touch`) and `CONFIG_TOUCHSCREEN_GOODIX_GTX8=y`; stock overlay
+  has `touch@0` compatible `focaltech,fts` plus `goodix-gtx8@5d` compatible
+  `goodix,gt9885`. New overlay has `xiaomi-touch` node; `xiaomi_touch.c`
+  registers misc device `xiaomi-touch`, and vendor touchfeature rc expects
+  `/dev/xiaomi-touch` plus `/sys/class/touch/tp_dev/fod_status`. Actual
+  controller variant and reset/IRQ/feature sysfs parity are unverified.
+- **Fingerprint:** new base has `spi0@1100a000/fpc_tee@0` compatible
+  `fpc,fpc_spi`, `fpsensor_fp_eint` compatible
+  `mediatek,fpsensor_fp_eint`, and `fpsensor_finger` compatible
+  `mediatek,fingerprint`/`mediatek,goodix-fp`; built config has
+  `CONFIG_FPC_FINGERPRINT=y`, `CONFIG_GOODIX_FINGERPRINT=y`,
+  `CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`.
+  System.map contains `fpc_sensor_init`, `gf_init` and `goodix_*`; Goodix
+  creates `goodix_fp` misc device, and vendor HAL expects `/dev/goodix_fp`.
+  Stock base had `fpsensor_finger` compatible `mediatek,fingerprint`; stock
+  config already built FPC and Goodix drivers. Actual sensor variant
+  (FPC vs Goodix) and HAL/device-node/ioctl parity remain unverified, and
+  `gf_spi.ko` is still absent from ROM modules.
+- **NFC:** new base has `i2c@1100f000/st21nfc@8` compatible `st,st21nfc`;
+  built config has `CONFIG_NFC_CHIP_SUPPORT=y`, `CONFIG_NFC_ST21NFC=y` and
+  `# CONFIG_NFC is not set`; standalone `st21nfc` driver is built-in
+  (`st21nfc_probe`, misc device `st21nfc`). Stock base instead has
+  `mt6382_nfc` (`mediatek,mt6382_nfc-eint`), `nfc`
+  (`mediatek,nfc-gpio-v2`) and `irq_nfc`; vendor `init.stnfc.rc` starts
+  `nfc_hal_service` for `ro.boot.hwname=rosemary` and `ueventd.rc` expects
+  `/dev/st21nfc`. Runtime/HAL parity is unverified.
+- **Storage/UFS:** new base has `uhshci@11270000` compatible
+  `mediatek,mt8183-ufshci` and `ufs-phy@11fa0000` compatible
+  `mediatek,mt8183-ufsphy`; built config has
+  `CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=y`,
+  `CONFIG_DEVICE_MODULES_PHY_MTK_UFS=y`, `CONFIG_SCSI_UFS_CRYPTO=y`.
+  Stock config has `CONFIG_SCSI_UFS_MEDIATEK=y`, `CONFIG_PHY_MTK_UFS=y`,
+  `CONFIG_SCSI_UFS_FEATURE=y`, `CONFIG_SCSI_UFS_HPB=y`,
+  `CONFIG_SCSI_UFS_TW=y`, `CONFIG_SCSI_UFS_CRYPTO=y`; the 6.6 built config
+  does not contain the FEATURE/HPB/TW symbols. System.map contains
+  `ufs_mtk_*`/UFS trace symbols; `mi_memory.ko` Xiaomi UFS hooks are absent.
+  UFS probe is boot-critical and untested.
+- **Other gaps/risks:** the 13 stock overlay compatibles absent from both new
+  overlay and new base include USB (`mediatek,mtk-usb`,
+  `mediatek,usb_type_c`, `mediatek,usb_c_pinctrl`), sub-PMIC/charging
+  (`mediatek,subpmic*`, `mediatek,vproc_buck`, `mediatek,adc_channel`,
+  `mediatek,i2c_lcd_bias`), NFC (`mediatek,nfc`), and camera AF/CCU paths.
+  Camera, audio PA (`awinic`), IR, charger and USB nodes require node-by-node
+  review; compilation does not show functional binding.
+
+### 7. Kernel configuration / toolchain differences
+
+- Stock custom kernel: full LTO (`CONFIG_LTO_CLANG=y`), CFI off, full debug
+  info as configured by the custom source, module signing off, manual KSU
+  hook + legacy hook, fbdev MTK display stack (`CONFIG_MTK_FB=y`, DRM off).
+- 6.6 target defconfig/build: thin LTO (`CONFIG_LTO_CLANG_THIN=y`),
+  `CONFIG_CFI_CLANG=y` (non-permissive), `CONFIG_SHADOW_CALL_STACK=y`,
+  module signing + `CONFIG_MODULE_SIG_PROTECT=y`, KernelSU-Next
+  (`CONFIG_KSU=y`), DRM MediaTek V2 + rosemary panel.
+- Cloud compile-only override in `scripts/prepare-cloud-toolchain.sh` sets
+  `CONFIG_DEBUG_INFO_NONE=y` and disables DWARF5/BTF/compressed debug/BTF
+  mismatch checks. The built `.config` has no `CONFIG_DEBUG_INFO_BTF=y`; the
+  target defconfig's BTF setting is intentionally overridden only for cloud
+  compilation, not for runtime compatibility claims.
 - CFI/SCS/CFI-cross-DSO behavior with closed-source MTK firmware interfaces
   and vendor userspace cannot be validated by compilation. If the 6.6 build
   succeeds, the resulting image is still compile-only evidence.
 
-### 6. AVB / vbmeta constraints
+### 8. AVB / vbmeta constraints
 
 - `vbmeta.img` algorithm NONE, flags 3, zero descriptors;
   `vbmeta_system.img` and `vbmeta_vendor.img` carry MIUI 14 fingerprints.
@@ -132,29 +402,46 @@ Full evidence is in `reports/MODULE_ABI_REPORT.md`.
 ## Unknowns requiring evidence before a GO
 
 1. Exact stock boot backup and restore path for this phone's current slot and
-   boot/vbmeta state.
+   boot/vbmeta state; no verified untouched stock boot/recovery image exists.
 2. Whether the 6.6 `Image.gz` can be packed into boot v2 with the stock DT
-   table + DTBO overlay layout and still boot.
-3. Whether the custom 4.19.325 hyperkernel/hybrid ROM currently boots normally
-   on the phone and which vendor modules it actually accepts.
-4. Userspace compatibility of 6.6 built-in connectivity/FPSGO/ECCCI drivers
-   with the MIUI 14 vendor init and HyperOS 4 system services.
-5. Fingerprint (`gf_spi`), memory reporting (`mi_memory`), MET, UDC and any
-   other vendor-specific kernel interfaces.
-6. SELinux policy, verified-boot state, and whether `Of_overlay`/DTBO
-   application works with new base/overlay DTS.
-7. `product_a` contents (hashed, not extracted) and any HyperOS 4-specific
+   table + DTBO overlay layout and accepted by the bootloader, including
+   whether the unpadded DTBO layout is accepted.
+3. How to provide legacy `/dev/ion` semantics or prove DMA-heap fallback for
+   gralloc, camera, codec, GPU/Mali, DRM and APU; how to register
+   `mtk_2d_fr_region`(+aligned), `mtk_prot_page-uncached`,
+   `mtk_wfd_page-uncached`; whether SSMR 2D_FR/TUI need enabling and how.
+4. Whether the owner's actual hardware is the `focaltech,ft3418` or FTS touch
+   variant, FPC or Goodix fingerprint sensor, ST21NFC hardware, and which
+   panel variant (`k7_38_0c_0a` vs `k7_44_*` vs stock DT name); plus UFS
+   feature/HPB/TW parity.
+5. Userspace compatibility of 6.6 built-in connectivity/FPSGO/ECCCI,
+   fingerprint, touch, NFC, UDC and PowerVR/display services with MIUI 14
+   vendor init and HyperOS 4 system services.
+6. Memory reporting (`mi_memory`), MET, UDC and any other vendor-specific
+   kernel interfaces.
+7. SELinux policy, verified-boot state, and whether DTBO overlay application
+   works with the new base/overlay DTS.
+8. `product_a` contents (hashed, not extracted) and any HyperOS 4-specific
    vendor/ODM props beyond the extracted partitions.
 
 ## Required path forward
 
-1. Complete cloud compile validation and keep reports/logs/hashes per build
-   (cloud runner only; never compile on the phone).
-2. Treat the stock 4.19.325 boot image as an unrecovered baseline; document a
-   non-device backup plan and require owner confirmation before any boot test.
-3. Port/validate DTB/DTBO and boot header packing against the stock layout in
-   a separate review step.
-4. Resolve module gaps or explicitly design a built-in equivalent and test
-   init behavior; do not package `.ko` modules for 6.6 that cannot load.
-5. Only after static validation, ask the owner for explicit approval for
-   device-side testing on the exact phone/ROM, with a verified restore path.
+1. Keep compilation cloud-only and keep the build as compile/static validation
+   only; do not create a package, Release, or device action from this state.
+2. Resolve the ION/DMA-heap blocker in a separate reviewed step: determine
+   whether vendor graphics/camera/codec/DRM paths can run on the available
+   DMA heaps with the missing secure heaps registered, or whether a tested
+   `/dev/ion` compatibility layer/port is required. Validate DT
+   reserved-memory/SSMR mappings before adding any heap nodes.
+3. Extend/apply DTS/config changes through a project script (never edit
+   upstream checkouts directly), then rebuild in GitHub Actions and re-run
+   the extended static verifier. Treat overlay/compatible deltas as unresolved
+   until each critical subsystem has a match.
+4. Validate boot v2 repacking against the supplied TWRP/4.19.325 baseline and
+   stock DT table/DTBO layout; design any custom packaging to avoid flashing
+   `dtbo` by default rather than using upstream AnyKernel3 `write_boot`.
+5. Resolve or explicitly document hardware variant and init/device-node
+   expectations; require owner confirmation of the actual hardware variants.
+6. Only after static compatibility and boot-layout validation, ask the owner
+   for explicit approval for a device-side test with a verified restore path.
+   Never claim “ready to flash” from compilation alone.

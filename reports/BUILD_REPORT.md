@@ -272,15 +272,28 @@ still pass all static format/config checks.
 
 `scripts/verify-artifacts.py` checks required artifact presence, gzip
 round-trip, ARM64 magic, Linux 6.6 banner, expected config options, FDT
-parsing, DT table parsing, `dtbo.img` blob identity, and absence of built
-`.ko` files. It passed both locally on exported run `52167426421` artifacts
-and in-workflow in run `52175465525` (`validation-status.txt=0`,
+parsing, overlay target/fixup resolution against base `__symbols__`, DT table
+parsing, `dtbo.img` blob identity, secure DMA-heap DT registration, stock
+DTBO layout differences, boot v2 fit arithmetic with the stock
+ramdisk/DT-table reference, and absence of built `.ko` files. The original
+version passed locally on exported run `52167426421` artifacts and
+in-workflow in run `52175465525` (`validation-status.txt=0`,
 `validation.txt` shows `STATIC VALIDATION PASSED (format/config only; boot
-compatibility NOT proven)`). It reported:
+compatibility NOT proven)`).
 
-- required format/config checks passed;
-- compatibility warnings: `mt6785.dtb` lacks `mediatek,MT6785`;
-  `dtbo.img` total size / entry size / entry offset differ from stock;
+The extended verifier was re-tested locally against the exported run
+`52175465525` artifacts in an `out/`-style layout; it exited 0 with 9
+compatibility warnings (cloud workflow run pending the next push):
+
+- `mt6785.dtb` lacks `mediatek,MT6785`;
+- 18 stock overlay target labels absent from new base;
+- missing secure DMA heaps `mtk_2d_fr_region` (+aligned),
+  `mtk_prot_page-uncached`, `mtk_wfd_page-uncached`;
+- legacy ION absent from 6.6 config while vendor/system libs reference it;
+- `CONFIG_MTK_CAM_SECURITY_SUPPORT` unset (2D_FR SSMR enable off);
+- `dtbo.img` total size / entry size / entry offset differ from stock;
+- new `Image.gz` exceeds stock kernel section (7,712,768 B boot-partition
+  headroom remains with stock ramdisk/DT table; repack unverified);
 - zero built `.ko` files.
 
 ## 6. Interpretation boundary
@@ -290,8 +303,15 @@ which validates the compile-only pipeline. It does **not** change the blocked
 compatibility verdict in `reports/COMPATIBILITY_REPORT.md`:
 
 - vendor modules are 4.19.191/modversions and cannot load into 6.6;
-- `mi_memory.ko`, `met.ko`, `udc_lib.ko` parity and `gf_spi.ko` remain gaps;
-- stock DTB/DTBO content and layout differ from the 6.6 outputs;
+- `mi_memory.ko`, `met.ko`, `udc_lib.ko` parity and the absent `gf_spi.ko`
+  remain gaps (built-in FPC/Goodix/fingerprint/touch/NFC/UFS paths exist but
+  are unverified);
+- legacy ION `/dev/ion` is absent in 6.6 while vendor/system libraries depend
+  on it; system `libdmabufheap` ION helpers are stubs and required secure
+  DMA-heap nodes are missing;
+- stock DTB/DTBO content and layout differ from the 6.6 outputs (18 stock
+  overlay fixup labels missing, 13 stock overlay compatibles absent from new
+  overlay/base, generated DTBO table layout/unpadded file);
 - the supplied boot image is already custom/TWRP + 4.19.325 and no verified
   untouched stock restore image exists;
 - no device boot or compatibility test has been performed.

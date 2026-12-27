@@ -4,11 +4,16 @@ Private development workspace for investigating and building a Linux 6.6 kernel 
 
 > **Status: BLOCKED / NO-GO for flashing or packaging. Not boot-verified.**
 >
-> Cloud compilation is being validated only on GitHub-hosted Actions runners.
-> Do not flash any image or ZIP until the exact device ROM layout, boot image
-> header, DTB/DTBO arrangement, vendor module requirements, AVB state, and
-> recovery path have been verified, and the owner explicitly approves a
-> separate device test.
+> Cloud compilation and static format validation run on GitHub-hosted Actions
+> runners only. Latest static analysis additionally found that legacy ION
+> `/dev/ion` is absent in 6.6 while vendor/system libraries still depend on it,
+> required secure DMA-heap nodes (`mtk_2d_fr_region` + aligned,
+> `mtk_prot_page-uncached`, `mtk_wfd_page-uncached`) are not registered, and
+> the new DTB/DTBO differs structurally from the stock overlay. Built-in
+> FPC/Goodix fingerprint, FT3418/GT9886 touch, ST21NFC and MTK UFS paths exist,
+> but hardware-variant/HAL parity is unverified. Do not flash any image or ZIP
+> until compatibility, boot repack, AVB state, and a verified restore path are
+> settled, and the owner explicitly approves a device test.
 >
 > Evidence reports:
 > - [ROM inventory](reports/ROM_INVENTORY.md)
@@ -35,7 +40,7 @@ Private development workspace for investigating and building a Linux 6.6 kernel 
 - Start it from the repository's **Actions** tab → **NBKERNEL cloud build** → **Run workflow**.
 - The workflow clones the pinned kernel, device-module, MediaTek-module and KernelSU-Next trees on an Ubuntu 24.04 GitHub-hosted runner, applies the cloud compile-only no-DWARF/no-BTF override, compiles `Image.gz`, DTB and DTBO with system Clang/LLD, and runs static artifact checks.
 - A persistent `ccache` cache speeds subsequent runs; full logs, artifact hashes and validation results are uploaded as workflow artifacts and force-pushed to the `ci-results` branch.
-- This is a compile/format validation build only. The latest cloud run (warm ccache) built and passed static format validation in 19m11s; it does not integrate or load the ROM's proprietary modules and does not prove compatibility or bootability. See the compatibility report for the current blockers.
+- This is a compile/format validation build only. The latest cloud run (warm ccache) built and passed static format validation in 19m11s; it does not integrate or load the ROM's proprietary modules and does not prove compatibility or bootability. Boot-fit arithmetic against the stock boot v2 page/ramdisk/DT-table reference gives 7,712,768 B (7.355 MiB) headroom under 64 MiB with the current `Image.gz`, but bootloader acceptance of a repacked boot/DTBO layout is not validated. See the compatibility report for all blockers.
 
 No build workflow connects to the phone, runs fastboot, flashes images, or writes device partitions.
 
