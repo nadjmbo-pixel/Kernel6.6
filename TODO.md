@@ -33,7 +33,8 @@
 - [x] Integrate device tree/modules in cloud workflow (`scripts/clone-upstreams.sh`, `.github/workflows/kernel-build.yml`).
 - [x] Integrate KernelSU-Next in target config/source wiring (`CONFIG_KSU=y`, `drivers/kernelsu` symlink, pinned commit).
 - [x] Run local static validation of built Image/DTB/DTBO (`scripts/verify-artifacts.py` passed format/config checks on run `52167426421` artifacts; compatibility warnings remain).
-- [ ] Confirm in-workflow static validation and warm ccache on the next GitHub Actions run.
+- [x] Confirm in-workflow static validation and warm ccache on the next GitHub Actions run (`52175465525` at `760db27`: validation exit 0; ccache 99.91% hits, build 19m11s vs 57m42s cold).
+- [ ] Resolve bit-for-bit kernel image reproducibility (DT/config hashes identical across runs; `Image`/`Image.gz`/`System.map` differ due to ThinLTO internal symbol differences).
 
 ## Phase 5 — Package and test
 - [ ] Verify image layout and install requirements against boot v2 DT-table/DTBO layout (BLOCKED; see compatibility report).
@@ -42,7 +43,7 @@
 - [ ] Request explicit owner approval before any device-side test (not requested; no flashing done).
 
 ## Current blockers
-- Compile pipeline succeeds (run `52167426421`), but static validation still flags DTS/DTBO differences; next cloud run must confirm the in-workflow validator and ccache speedup.
+- Compile pipeline and in-workflow static format validation succeed (run `52175465525`, warm ccache 99.91% hits, 19m11s). Static checks still warn on DTS/DTBO differences; kernel image hashes are not yet bit-reproducible across runs.
 - ROM is HyperOS 4 Android 17 system over MIUI 14 Android 12 vendor; vendor modules are 4.19.191 modversions and cannot load into 6.6.
 - No verified stock boot image; supplied boot is custom 4.19.325 hyperkernel + TWRP ramdisk; boot/DTB/DTBO repack path unverified.
 - Module gaps: `mi_memory.ko`, `met.ko`, `udc_lib.ko` parity, and absent `gf_spi.ko`.

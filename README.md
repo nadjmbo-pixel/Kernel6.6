@@ -35,7 +35,7 @@ Private development workspace for investigating and building a Linux 6.6 kernel 
 - Start it from the repository's **Actions** tab → **NBKERNEL cloud build** → **Run workflow**.
 - The workflow clones the pinned kernel, device-module, MediaTek-module and KernelSU-Next trees on an Ubuntu 24.04 GitHub-hosted runner, applies the cloud compile-only no-DWARF/no-BTF override, compiles `Image.gz`, DTB and DTBO with system Clang/LLD, and runs static artifact checks.
 - A persistent `ccache` cache speeds subsequent runs; full logs, artifact hashes and validation results are uploaded as workflow artifacts and force-pushed to the `ci-results` branch.
-- This is a compile/format validation build only. It does not integrate or load the ROM's proprietary modules and does not prove compatibility or bootability; see the compatibility report for the current blockers.
+- This is a compile/format validation build only. The latest cloud run (warm ccache) built and passed static format validation in 19m11s; it does not integrate or load the ROM's proprietary modules and does not prove compatibility or bootability. See the compatibility report for the current blockers.
 
 No build workflow connects to the phone, runs fastboot, flashes images, or writes device partitions.
 

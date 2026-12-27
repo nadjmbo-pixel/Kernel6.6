@@ -13,8 +13,12 @@ build artifacts.
 - Trigger: push to `main`; first relevant project commit `1ecc41b`
   (`ci: stage MTK module trees and publish cloud build results`).
 - **Current compile status:** cloud compilation of `Image`, `Image.gz`,
-  DTBs and DTBOs **succeeded** in run `52167426421` (commit
-  `9f5c1a0902ab`), exit status `0`, build time `57m42s` with a cold ccache.
+  DTBs and DTBOs **succeeded** and passed in-workflow static validation:
+  - first successful build: run `52167426421` (commit `9f5c1a0902ab`),
+    exit `0`, `57m42s` with a cold ccache;
+  - warm-cache validation build: run `52175465525` (commit `760db27726a6`),
+    exit `0`, `19m11s`, `validation-status.txt` = `0`, ccache hit rate
+    `99.91%` in the compile phase, total job wall time about `22` minutes.
   This is a compile/format result only. The ROM/vendor compatibility verdict
   remains **BLOCKED / NO-GO for flashing or packaging**.
 - **Device status:** no device was contacted; nothing was flashed, booted, or
@@ -28,7 +32,8 @@ build artifacts.
 | `52155220052` | `4cf9214c722` | failure | Early setup/workflow attempt, before MTK module tree staging was added; logs not retained in this workspace. |
 | `52157549692` | `1ecc41b612d6` | failure (runner terminated) | Job `161282631733` started `2026-12-27T19:09:58Z`; compiled the kernel and linked `vmlinux.o`, ran `MODPOST` and started `BTF .btf.vmlinux.bin.o` at `20:03:29Z`. The runner then sent a shutdown signal and exited with code 143 at `20:19:47Z` (~69m49s). No compiler error was reported; BTF generation did not finish. The job was killed before the upload/publish steps, so no artifact or `ci-results` snapshot was produced. |
 | `52163436220` | `4850ae99a8fc` | cancelled | Job `161309520323` started `20:19:52Z`; cancelled at `20:32:27Z` when the improved workflow was pushed with `cancel-in-progress: true`. Its always-steps ran and published a partial `ci-results` snapshot (build header/log only, no `build-status.txt`), confirming `ci-results` publishing works and recording the observed runner/toolchain. |
-| `52167426421` | `9f5c1a0902ab` | **success** | Job `161314452332` started `2026-12-27T20:32:37Z`; kernel build started `20:35:11Z` and finished `21:33:05Z` (`57m42s`, job wall time `1h00m46s`), exit `0`. `ci-results` updated at `21:33:39Z` (`ddc8e0d0d190`). No compiler/linker errors; `Image`, `Image.gz`, `System.map`, `.config`, `mt6785.dtb`, `rosemary.dtbo`, `dtbo.img` and other DTBs/DTBOs published. Post-job ccache save recorded a `148,742,233`-byte cache (`ccache-Linux-52167426421`). |
+| `52167426421` | `9f5c1a0902ab` | **success** (cold ccache) | Job `161314452332` started `2026-12-27T20:32:37Z`; kernel build started `20:35:11Z` and finished `21:33:05Z` (`57m42s`, job wall time `1h00m46s`), exit `0`. `ci-results` updated at `21:33:39Z` (`ddc8e0d0d190`). No compiler/linker errors; `Image`, `Image.gz`, `System.map`, `.config`, `mt6785.dtb`, `rosemary.dtbo`, `dtbo.img` and other DTBs/DTBOs published. Post-job ccache save recorded a `148,742,233`-byte cache (`ccache-Linux-52167426421`). |
+| `52175465525` | `760db27726a6` | **success** (warm ccache + validation) | Job `161340319874` started `2026-12-27T21:39:33Z`; upstream clone finished `21:42:07Z`, cache restored `21:42:10Z`, kernel build `21:42:10Z`–`22:01:30Z` (`19m11s`), exit `0`, `validation-status.txt` = `0`. `ci-results` commit `7063d0e0f5b3` at `22:01:39Z` includes `validation.txt`, `validation-status.txt` and refreshed artifacts. ccache: 4212/4216 cacheable hits (`99.91%`), only 4 misses; job wall time about 22 minutes. |
 
 ### Build-time changes made after the 70-minute runner termination
 
@@ -53,10 +58,9 @@ modifying upstream repositories:
   `*.md`) no longer trigger expensive kernel builds.
 - `ccache-stats.txt` is recorded with build logs/artifacts.
 
-### Post-run improvements being validated
+### Post-run improvements (validated in run 52175465525)
 
-After run `52167426421`, the local workflow was updated (not yet pushed when
-this section was written) to:
+After run `52167426421`, the workflow was updated in commit `760db27` to:
 
 - Use `actions/cache/restore@v4` plus an explicit `actions/cache/save@v4`
   step (`if: always()`) so the compiler cache is saved before validation and
@@ -65,14 +69,18 @@ this section was written) to:
   `validation.txt` / `validation-status.txt`.
 - Fail the job when static validation fails.
 
-The static verifier was tested locally against the exported `ci-results`
-artifacts from run `52167426421` and passed its format/config checks, with
-expected warnings for the stock-vs-6.6 DTS/DTBO differences (see below). The
-workflow's own validation step will be confirmed on the next cloud run.
+Run `52175465525` confirmed all three changes:
 
-A cold-cache build now takes ~58 minutes; the saved `148.7 MB` ccache is
-expected to shorten follow-up cloud builds. No local compilation is used as a
-substitute for cloud execution.
+- The saved ccache was restored in 3 seconds (`21:42:07Z`–`21:42:10Z`).
+- Compile phase ccache statistics: 4216 cacheable calls, **4212 hits
+  (99.91%)**, 4 misses (0.09%), 1859 uncacheable calls; cache size 0.2 GB /
+  3.0 GB (7.5%). Build time dropped from `57m42s` to `19m11s` (~3x faster).
+- `validation-status.txt` is `0` and `validation.txt` is published on
+  `ci-results`; the job's enforce step succeeded.
+
+The validation run still produces the expected compatibility warnings for
+the stock-vs-6.6 DTS/DTBO differences (see §5.4). No local compilation is
+used as a substitute for cloud execution.
 
 ## 2. Exact source inputs
 
@@ -136,13 +144,15 @@ Workflow file: `.github/workflows/kernel-build.yml`.
    SHA-256 sums are written to `artifacts.sha256`.
 5. **Upload artifact** `nbkernel-linux-6.6-<run_number>` with logs/manifest
    (14-day retention).
-6. **Publish results branch** (`ci-results`, force-pushed with workflow
-   `GITHUB_TOKEN`, top-level `permissions: contents: write`): `latest/`
-   contains `build.log`, `build-header.txt`, `build-status.txt`, `clone.log`,
-   `toolchain.txt`, `artifacts.sha256`, `work/source-manifest.txt`, and
+6. **Validate and publish results branch** (`ci-results`, force-pushed with
+   workflow `GITHUB_TOKEN`, top-level `permissions: contents: write`):
+   `scripts/verify-artifacts.py` runs before upload/publish; `latest/`
+   contains `build.log`, `build-header.txt`, `build-status.txt`,
+   `validation.txt`, `validation-status.txt`, `clone.log`, `toolchain.txt`,
+   `ccache-stats.txt`, `artifacts.sha256`, `work/source-manifest.txt`, and
    `artifacts/`.
-7. **Enforce build result**: job fails if `build-status.txt` is not `0`, and
-   in the updated workflow also if static artifact validation fails.
+7. **Enforce build result**: job fails if `build-status.txt` or
+   `validation-status.txt` is not `0`.
 
 ## 4. Target kernel configuration (from rosemary_66_defconfig)
 
@@ -164,15 +174,21 @@ Workflow file: `.github/workflows/kernel-build.yml`.
 - Device modules integrated via `CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y` and
   `KCONFIG_EXT_PREFIX=kernel_device_modules-6.6/`.
 
-## 5. Actual run 52167426421 result
+## 5. Actual cloud build results
 
 ### 5.1 Build and toolchain
 
-- `build-header.txt`: build started `2026-12-27T20:35:11Z`; project commit
+- First successful run `52167426421` `build-header.txt`: build started
+  `2026-12-27T20:35:11Z`; project commit
   `9f5c1a0902abd517a6a781221879a7bbf4eb1c81`; kernel source commit
   `2e2a4183fe1a63d1fd0f714d0f830cb951de5010`; command
   `bash /home/runner/work/Kernel6.6/Kernel6.6/work/upstream/kernel-6.6/build.sh -c -k`;
   `KBUILD_BUILD_TIMESTAMP=2026-12-27T22:11:39+07:00`.
+- Validation run `52175465525` `build-header.txt`: build started
+  `2026-12-27T21:42:10Z`; project commit
+  `760db27726a64feff112c33d83f02ddd792ac4c8`; same pinned kernel/module
+  commits and `KBUILD_BUILD_TIMESTAMP=2026-12-27T22:11:39+07:00`. The
+  workflow ran `validation.txt` and wrote `validation-status.txt=0`.
 - Toolchain: Ubuntu `clang 18.1.3 (1ubuntu1)`, `Ubuntu LLD 18.1.3`,
   `pahole v1.25`, GNU Make 4.3; runner 2 CPU, 7.7 GiB RAM.
 - `build.log`: no compiler/linker errors, no `No rule to make`, no
@@ -189,16 +205,20 @@ Workflow file: `.github/workflows/kernel-build.yml`.
   (30.60%); local cache 0.2 GB / 3.0 GB. The post-job cache save created
   `ccache-Linux-52167426421` (`148,742,233` bytes), which later cloud runs
   can restore.
+- Warm-cache validation run `52175465525`: 6075 calls, 4216 cacheable
+  (69.40%), **4212 hits (99.91%)**, 4 misses (0.09%), 1859 uncacheable
+  (30.60%); local cache 0.2 GB / 3.0 GB (7.50%). Build time `19m11s`; the
+  workflow also ran static validation and published `validation.txt`.
 
 ### 5.2 Published artifacts and SHA-256
 
-From `ci-results` (`latest/artifacts.sha256`, updated from run `52167426421`):
+From `ci-results` (`latest/artifacts.sha256`, updated from run `52175465525`):
 
 | Artifact | Size (bytes) | SHA-256 |
 |---|---:|---|
-| `Image` | 49,388,032 | `3b0353f409a852baa9772d5743761dca63ef0cdf395761c7be20e32e1ad016d6` |
-| `Image.gz` | 19,533,111 | `11742a05a116feae1779920b08b75f5a9b97567cf8d86fb3d43ba498c52edd71` |
-| `System.map` | 7,374,959 | `a059db7965f261ee53ffae35b2c26d26c1638dcd2e2d2a74c64af684f198963c` |
+| `Image` | 49,388,032 | `5c0b9fb22d46b05ad4a0994e10137e7f8631dea85b8cfd76c628d2b6f1c6d3fa` |
+| `Image.gz` | 19,532,319 | `f8f0f251c3f60d71c24f856a0229506e80b0f5f3e3eb229825806bf7c896fa9d` |
+| `System.map` | 7,374,959 | `6637f212ee306add68253af1eb7072de916b119303c05f41f1db61d9337bb3f3` |
 | `.config` | 247,382 | `fffce849142becd65c0dd37e865199b693457727146ea34a97688bb26a485a7e` |
 | `mt6785.dtb` | 147,534 | `17da9d5b993a4dde54abcc49f6b127d09bb7fac59a09f8eaedfe0ae0c03aa960` |
 | `rosemary.dtbo` | 15,985 | `d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff` |
@@ -210,6 +230,14 @@ From `ci-results` (`latest/artifacts.sha256`, updated from run `52167426421`):
 `Module.symvers` is absent from the published snapshot: `build.sh -c -k`
 builds `Image.gz` and `dtbs`, not a loadable module target, and the built
 `.config` has zero `=m` entries; zero `.ko` files were produced under `out/`.
+
+**Run-to-run reproducibility caveat:** between runs `52167426421` and
+`52175465525` the DTBs, DTBOs, `dtbo.img` and `.config` are byte-identical
+(same SHA-256), but `Image`, `Image.gz` and `System.map` differ (same sizes;
+`Image.gz` 19,533,111 vs 19,532,319 bytes). `System.map` differences include
+ThinLTO internal `.str.*.llvm.*` symbol names/addresses. Bit-for-bit
+reproducible kernel images are therefore **not yet demonstrated**; both builds
+still pass all static format/config checks.
 
 ### 5.3 Static inspection of built outputs
 
@@ -235,24 +263,25 @@ builds `Image.gz` and `dtbs`, not a loadable module target, and the built
   (`total_size=50512`, entry size `50448` at offset `64`, page size `2048`,
   version `0`, inside an 8 MiB partition image); bootloader acceptance of the
   generated layout is unverified.
-- **Size observation:** `Image.gz` is 19,533,111 bytes versus the supplied
-  custom boot image's 16,670,459-byte kernel section; boot partition fit and
-  boot-image repacking are not verified.
+- **Size observation:** `Image.gz` is 19,532,319 bytes in the validation run
+  (19,533,111 in the first run) versus the supplied custom boot image's
+  16,670,459-byte kernel section; boot partition fit and boot-image repacking
+  are not verified.
 
 ### 5.4 Validation script
 
 `scripts/verify-artifacts.py` checks required artifact presence, gzip
 round-trip, ARM64 magic, Linux 6.6 banner, expected config options, FDT
 parsing, DT table parsing, `dtbo.img` blob identity, and absence of built
-`.ko` files. On the exported run `52167426421` artifacts it reported:
+`.ko` files. It passed both locally on exported run `52167426421` artifacts
+and in-workflow in run `52175465525` (`validation-status.txt=0`,
+`validation.txt` shows `STATIC VALIDATION PASSED (format/config only; boot
+compatibility NOT proven)`). It reported:
 
 - required format/config checks passed;
 - compatibility warnings: `mt6785.dtb` lacks `mediatek,MT6785`;
   `dtbo.img` total size / entry size / entry offset differ from stock;
 - zero built `.ko` files.
-
-The workflow now runs this verifier and publishes `validation.txt` and
-`validation-status.txt`; its first cloud run is pending.
 
 ## 6. Interpretation boundary
 
