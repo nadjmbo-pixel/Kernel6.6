@@ -1,14 +1,14 @@
 # Instructions for OpenCode agents
 
-You are working on NBKERNEL for Xiaomi Redmi Note 10S (`rosemary`), targeting a Linux 6.6 kernel and investigating compatibility with the owner's HyperOS 4 / Android 17 ROM.
+You are working on NBKERNEL for Xiaomi Redmi Note 10S (\`rosemary\`), targeting a Linux 6.6 kernel and investigating compatibility with the owner's HyperOS 4 / Android 17 ROM.
 
 ## Mandatory workflow
 1. Read every project Markdown file before making changes.
 2. Inspect the supplied ROM/device files and all upstream repositories before editing source.
 3. Produce an evidence-based compatibility report first. Do not start by blindly building.
-4. Work in a clean cloud workspace with adequate disk, RAM, and CPU. The owner's local antiX machine has only 2 GB RAM; prefer cloud CI/build runners.
-5. Keep upstream source checkouts separate under `work/upstream/`; do not rewrite upstream repositories.
-6. Pin every source to an explicit branch and commit SHA in `work/manifest.lock.md`.
+4. **All compilation must run on GitHub-hosted GitHub Actions runners or another explicitly approved cloud CI runner. Never compile on the user's phone or low-memory local computer.**
+5. Keep upstream source checkouts separate under \`work/upstream/\`; do not rewrite upstream repositories.
+6. Pin every source to an explicit branch and commit SHA in \`work/manifest.lock.md\`.
 7. Preserve full build logs and toolchain details.
 8. Make small, reviewable commits to this repository. Never push changes to upstream repositories.
 
@@ -21,14 +21,16 @@ You are working on NBKERNEL for Xiaomi Redmi Note 10S (`rosemary`), targeting a 
 - Compare device tree, DTS/DTSI, bindings, reserved memory, clocks, regulators, pinctrl, power domains, IOMMU, storage, display, camera, audio, modem, connectivity, thermal, charging, and GPU support.
 - Investigate proprietary modules and their kernel ABI/KMI dependencies. Rebuild or port only where source and licensing permit. Do not assume 4.19 modules can load into 6.6.
 
-## Build rules
-- First reproduce a clean upstream build using the repository's documented toolchain and defconfig.
-- Verify the actual defconfig path and build target from source.
+## Cloud build rules
+- The user's phone and personal computer are never build hosts.
+- Use the repository's GitHub Actions workflow on a GitHub-hosted runner for compilation.
+- Verify the actual defconfig path and build target from source before running.
 - Do not invent Bazel/Kleaf targets, output paths, or compiler versions.
 - Use the toolchain specified by the source tree; record exact versions.
 - Build kernel image and required DTB/DTBO outputs only after confirming build system integration.
 - Run config validation, build, module checks, image inspection, and artifact hashing.
 - A successful build is only a compile result, not proof of boot compatibility.
+- Do not download or expose proprietary ROM contents in public artifacts. Keep private ROM-derived files out of public logs and artifacts.
 
 ## Safety restrictions
 - Never flash or reboot the user's phone.
@@ -41,11 +43,11 @@ You are working on NBKERNEL for Xiaomi Redmi Note 10S (`rosemary`), targeting a 
 
 ## Deliverables
 Maintain:
-- `work/manifest.lock.md`: exact source URLs, branches, commit SHAs, dates.
-- `reports/ROM_INVENTORY.md`: ROM archive inventory and verified image metadata.
-- `reports/COMPATIBILITY_REPORT.md`: evidence, blockers, unknowns, go/no-go decision.
-- `reports/BUILD_REPORT.md`: build command, environment, config, logs, artifact hashes.
-- `reports/MODULE_ABI_REPORT.md`: module inventory and compatibility.
-- `TODO.md`: task status and blockers.
+- \`work/manifest.lock.md\`: exact source URLs, branches, commit SHAs, dates.
+- \`reports/ROM_INVENTORY.md\`: ROM archive inventory and verified image metadata.
+- \`reports/COMPATIBILITY_REPORT.md\`: evidence, blockers, unknowns, go/no-go decision.
+- \`reports/BUILD_REPORT.md\`: build command, environment, config, logs, artifact hashes.
+- \`reports/MODULE_ABI_REPORT.md\`: module inventory and compatibility.
+- \`TODO.md\`: task status and blockers.
 
 Do not mark a task complete without evidence and a link/path to the result.
