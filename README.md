@@ -8,14 +8,25 @@ Private development workspace for investigating and building a Linux 6.6 kernel 
 
 ## Target device
 - Device: Xiaomi Redmi Note 10S
-- Codename: `rosemary`
-- Model: `M2101K7BNY`
+- Codename: \`rosemary\`
+- Model: \`M2101K7BNY\`
 - SoC: MediaTek MT6785 / Helio G95
 - Target OS: HyperOS 4, Android 17
-- User-reported ROM build: `OS4.0.8.0.XBNMIXM`
+- User-reported ROM build: \`OS4.0.8.0.XBNMIXM\`
 - Target kernel source: Linux 6.6 (upstream repository currently reports 6.6.144; verify at build time)
-- Kernel project name: `NBKERNEL`
-- Internal/local name: `nbnadjm`
+- Kernel project name: \`NBKERNEL\`
+- Internal/local name: \`nbnadjm\`
+
+## Build location — cloud only
+**All kernel compilation must run on GitHub-hosted GitHub Actions runners.** The phone and the owner's low-memory antiX computer are not build machines and must never be used for compilation.
+
+- Workflow: [NBKERNEL cloud build](.github/workflows/kernel-build.yml)
+- Start it from the repository's **Actions** tab → **NBKERNEL cloud build** → **Run workflow**.
+- The workflow clones the kernel source on an Ubuntu 24.04 GitHub-hosted runner, configures \`rosemary_66_defconfig\`, and attempts a baseline \`Image.gz\` + DTB build.
+- Logs and any produced outputs are uploaded as a workflow artifact.
+- This is a baseline source build only. It does not yet integrate the ROM's proprietary modules or prove compatibility/bootability.
+
+No build workflow connects to the phone, runs fastboot, flashes images, or writes device partitions.
 
 ## Start here
 1. Read [AGENTS.md](AGENTS.md) before changing anything.
