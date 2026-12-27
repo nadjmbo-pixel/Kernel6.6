@@ -1,0 +1,37 @@
+name: CI probe
+
+on:
+  push:
+    branches:
+      - ci-probe
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Publish probe result
+        shell: bash
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/probe-result"
+          mkdir -p "$R"
+          {
+            echo "Probe succeeded at $(date -u +%FT%TZ)"
+            echo "GitHub run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "Actor: ${GITHUB_ACTOR}"
+            uname -a
+            clang --version 2>/dev/null | head -n 1 || true
+          } > "$R/probe.txt"
+          git -C "$R" init -q
+          git -C "$R" config user.name "github-actions[bot]"
+          git -C "$R" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$R" add probe.txt
+          git -C "$R" commit -q -m "ci probe succeeded"
+          git -C "$R" push -q --force "file://${GITHUB_WORKSPACE}" HEAD:refs/heads/ci-probe-results
+          git -C "$GITHUB_WORKSPACE" push -q --force origin refs/heads/ci-probe-results:refs/heads/ci-probe-results
