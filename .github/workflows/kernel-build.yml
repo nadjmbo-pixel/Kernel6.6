@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'reports/**'
+      - 'TODO.md'
+      - 'work/manifest.lock.md'
+      - '*.md'
   workflow_dispatch:
     inputs:
       build_target:
@@ -19,7 +24,7 @@ permissions:
 
 concurrency:
   group: nbkernel-cloud-build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   kernel-build:
@@ -79,6 +84,14 @@ jobs:
           test -f work/upstream/kernel-6.6/mediatek_modules/connectivity/common/Kbuild
           test -f work/upstream/kernel-6.6/KernelSU-Next/kernel/Kconfig
 
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ runner.os }}-
+
       - name: Configure and compile kernel
         id: compile
         shell: bash
@@ -88,27 +101,42 @@ jobs:
           export OUT="$GITHUB_WORKSPACE/out"
           export LOG="$OUT/build.log"
           export JOBS="$(nproc)"
-          export CLANG_DIR="/usr/bin"
+          export CLANG_DIR="$GITHUB_WORKSPACE/.toolchain-bin"
           export GCC64_DIR="/nonexistent/gcc64"
           export GCC32_DIR="/nonexistent/gcc32"
           export KERNEL_NAME="NBKERNEL"
           export CODENAME="rosemary"
           export DEVICE_MODEL="Redmi Note 10S"
-          mkdir -p "$OUT"
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          export CCACHE_MAXSIZE="3G"
+          export CCACHE_COMPRESS="true"
+          export CCACHE_COMPRESSLEVEL="6"
+          export CCACHE_SLOPPINESS="time_macros"
+          export CCACHE_COMPILERCHECK="content"
+          export CCACHE_NOHASHDIR="true"
+          export KBUILD_BUILD_TIMESTAMP="$(git -C "$KERNEL_SRC" log -1 --format=%cI)"
+          export KBUILD_BUILD_USER="NBKERNEL"
+          export KBUILD_BUILD_HOST="github-actions"
+          mkdir -p "$OUT" "$CCACHE_DIR"
+          bash scripts/prepare-cloud-toolchain.sh "$KERNEL_SRC" "$CLANG_DIR" | tee -a build-header.txt
           {
             echo "Build started: $(date -u +%FT%TZ)"
             echo "Project commit: $GITHUB_SHA"
             echo "Kernel source commit: $(git -C "$KERNEL_SRC" rev-parse HEAD)"
-            echo "Defconfig: rosemary_66_defconfig"
+            echo "Defconfig: rosemary_66_defconfig (cloud compile overrides: DEBUG_INFO_NONE, no BTF)"
             echo "External device modules: $(git -C "$KERNEL_SRC/kernel_device_modules-6.6" rev-parse HEAD)"
             echo "MediaTek modules: $(git -C "$KERNEL_SRC/mediatek_modules" rev-parse HEAD)"
             echo "KernelSU-Next: $(git -C "$KERNEL_SRC/KernelSU-Next" rev-parse HEAD)"
+            echo "Clang compiler wrapper: $CLANG_DIR/clang -> ccache /usr/bin/clang"
+            echo "KBUILD_BUILD_TIMESTAMP: $KBUILD_BUILD_TIMESTAMP"
             echo "Command: bash $KERNEL_SRC/build.sh -c -k"
-          } | tee build-header.txt
+          } | tee -a build-header.txt
+          ccache -z || true
           set +e
           (bash "$KERNEL_SRC/build.sh" -c -k) 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
           set -e
+          ccache -s 2>&1 | tee ccache-stats.txt || true
           echo "$rc" > build-status.txt
           echo "Build finished: $(date -u +%FT%TZ) (exit $rc)" | tee -a build.log
           # Produce a deterministic artifact staging directory and hashes where possible.
@@ -142,6 +170,7 @@ jobs:
             build.log
             build-header.txt
             build-status.txt
+            ccache-stats.txt
             clone.log
             toolchain.txt
             artifacts.sha256
@@ -156,7 +185,7 @@ jobs:
           REPORT_DIR="$RUNNER_TEMP/ci-report"
           rm -rf "$REPORT_DIR"
           mkdir -p "$REPORT_DIR/latest"
-          for f in build.log build-header.txt build-status.txt clone.log toolchain.txt artifacts.sha256 work/source-manifest.txt; do
+          for f in build.log build-header.txt build-status.txt ccache-stats.txt clone.log toolchain.txt artifacts.sha256 work/source-manifest.txt; do
             if [[ -f "$f" ]]; then
               cp -f "$f" "$REPORT_DIR/latest/"
             fi
