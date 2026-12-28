@@ -51,6 +51,10 @@ grep -q '^CONFIG_MTK_ION_COMPAT=y$' \
   "${KERN}/arch/arm64/configs/rosemary_66_defconfig"
 grep -q '^[[:space:]]*compatible = "mediatek,MT6785", "mediatek,mt6785";$' \
   "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dts"
+grep -q '^[[:space:]]*ts_int_active: ts_int_active {$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*pinctrl-6 = <&ts_eint_high>;$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
 grep -q 'NBKERNEL safety: never stage dtbo/vendor_dlkm/system_dlkm images.' \
   "${KERN}/build.sh"
 grep -q 'NBKERNEL safety: reject the unreviewed upstream tuna example template.' \
@@ -72,6 +76,7 @@ printf '    %s\n' \
   "device-modules/drivers/dma-buf/heaps/Kconfig" \
   "device-modules/drivers/dma-buf/heaps/Makefile" \
   "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)" \
+  "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi (stock touch pinctrl states on i2c0)" \
   "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig" \
   "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected)" \
   "mediatek-modules/udc/Kbuild (udc_lib built-in with ECCCI; Z_PREFIX; external module path preserved)" \

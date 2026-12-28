@@ -1,0 +1,73 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6785.dtsi b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+index ef13cc4..8e973e0 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6785.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+@@ -1454,6 +1454,49 @@
+ 				};
+ 			};
+ 
++			ts_int_active: ts_int_active {
++				pins_cmd_dat {
++					pinmux = <PINMUX_GPIO1__FUNC_GPIO1>;
++					input-enable;
++					bias-pull-up;
++				};
++			};
++
++			ts_reset_active: ts_reset_active {
++				pins_cmd_dat {
++					pinmux = <PINMUX_GPIO2__FUNC_GPIO2>;
++					output-high;
++				};
++			};
++
++			ts_int_suspend: ts_int_suspend {
++				pins_cmd_dat {
++					pinmux = <PINMUX_GPIO1__FUNC_GPIO1>;
++					output-low;
++				};
++			};
++
++			ts_reset_suspend: ts_reset_suspend {
++				pins_cmd_dat {
++					pinmux = <PINMUX_GPIO2__FUNC_GPIO2>;
++					output-low;
++				};
++			};
++
++			ts_i2c_mode: ts_i2c_mode {
++				pins_cmd_dat {
++					pinmux = <PINMUX_GPIO51__FUNC_SCL0>,
++						 <PINMUX_GPIO52__FUNC_SDA0>;
++				};
++			};
++
++			ts_eint_high: ts_eint_high {
++				pins_cmd_dat {
++					pinmux = <PINMUX_GPIO1__FUNC_GPIO1>;
++					output-high;
++				};
++			};
++
+ 			i2c2_pins: i2c2-pins {
+ 				pins-bus {
+ 					pinmux = <PINMUX_GPIO112__FUNC_SCL2>,
+@@ -2198,8 +2241,17 @@
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
+ 			clock-frequency = <400000>;
+-			pinctrl-names = "default";
++			pinctrl-names = "default", "ts_int_active",
++					"ts_reset_active", "ts_int_suspend",
++					"ts_reset_suspend", "ts_i2c_mode",
++					"ts_eint_high";
+ 			pinctrl-0 = <&i2c0_pins>;
++			pinctrl-1 = <&ts_int_active>;
++			pinctrl-2 = <&ts_reset_active>;
++			pinctrl-3 = <&ts_int_suspend>;
++			pinctrl-4 = <&ts_reset_suspend>;
++			pinctrl-5 = <&ts_i2c_mode>;
++			pinctrl-6 = <&ts_eint_high>;
+ 			scl-gpio-id = <51>;
+ 			sda-gpio-id = <52>;
+ 			#address-cells = <1>;

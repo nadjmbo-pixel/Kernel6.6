@@ -490,6 +490,23 @@ def main() -> int:
                 "patched mt6785.dts lacks both stock (mediatek,MT6785) and "
                 "6.6-driver (mediatek,mt6785) root compatible strings"
             )
+        mt6785_dtsi = (
+            Path.cwd()
+            / "work/upstream/device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+        )
+        dtsi_text = mt6785_dtsi.read_text(encoding="utf-8", errors="replace")
+        for needle in (
+            "ts_int_active: ts_int_active {",
+            "ts_reset_active: ts_reset_active {",
+            "ts_int_suspend: ts_int_suspend {",
+            "ts_reset_suspend: ts_reset_suspend {",
+            "ts_i2c_mode: ts_i2c_mode {",
+            "ts_eint_high: ts_eint_high {",
+            'pinctrl-names = "default", "ts_int_active",',
+            "pinctrl-6 = <&ts_eint_high>;",
+        ):
+            if needle not in dtsi_text:
+                fail(f"patched mt6785.dtsi lacks touch pinctrl element: {needle!r}")
         build_sh = Path.cwd() / "work/upstream/kernel-6.6/build.sh"
         build_text = build_sh.read_text(encoding="utf-8", errors="replace")
         for needle in (
@@ -518,8 +535,8 @@ def main() -> int:
             fail("patched kernel Makefile lacks mediatek_modules/udc built-in rule")
         print(
             "OK   patched ION compat source, Kconfig, Makefile, defconfig, "
-            "mt6785.dts root compatible, safe AnyKernel3 packaging and "
-            "built-in MTK UDC zlib rules verified "
+            "mt6785.dts root compatible, mt6785.dtsi touch pinctrl states, "
+            "safe AnyKernel3 packaging and built-in MTK UDC zlib rules verified "
             f"({ion_driver.stat().st_size} bytes)"
         )
     else:
@@ -550,6 +567,65 @@ def main() -> int:
     print(
         f"OK   mt6785.dtb root compatible carries both stock {STOCK_BASE_COMPATIBLE!r} "
         "and 6.6 driver 'mediatek,mt6785'"
+    )
+
+    touch_i2c0 = find_path(dtb_root, "/soc/i2c@11007000")
+    touch_pio = find_path(dtb_root, "/soc/pinctrl@10005000")
+    touch_names = [
+        "default",
+        "ts_int_active",
+        "ts_reset_active",
+        "ts_int_suspend",
+        "ts_reset_suspend",
+        "ts_i2c_mode",
+        "ts_eint_high",
+    ]
+    if touch_i2c0 is None or touch_pio is None:
+        fail("mt6785.dtb lacks i2c0 or pio node needed for touch pinctrl")
+    if prop_strings(touch_i2c0.props.get("pinctrl-names", b"")) != touch_names:
+        fail(
+            "mt6785.dtb i2c0 pinctrl-names does not match stock touch states: "
+            f"{prop_strings(touch_i2c0.props.get('pinctrl-names', b''))}"
+        )
+    phandles: dict[int, FdtNode] = {}
+    for node in walk(dtb_root):
+        if "phandle" in node.props and len(node.props["phandle"]) == 4:
+            phandles[struct.unpack(">I", node.props["phandle"])[0]] = node
+    touch_state_expect = {
+        "ts_int_active": ((0x100,), {"input-enable", "bias-pull-up"}),
+        "ts_reset_active": ((0x200,), {"output-high"}),
+        "ts_int_suspend": ((0x100,), {"output-low"}),
+        "ts_reset_suspend": ((0x200,), {"output-low"}),
+        "ts_i2c_mode": ((0x3301, 0x3401), set()),
+        "ts_eint_high": ((0x100,), {"output-high"}),
+    }
+    for idx, state in enumerate(touch_names):
+        prop = f"pinctrl-{idx}"
+        raw = touch_i2c0.props.get(prop, b"")
+        if len(raw) != 4:
+            fail(f"mt6785.dtb i2c0 {prop} missing or not a single phandle")
+        target = phandles.get(struct.unpack(">I", raw)[0])
+        if state == "default":
+            if target is None or target.name != "i2c0-pins":
+                fail("mt6785.dtb i2c0 pinctrl-0 does not reference i2c0-pins")
+            continue
+        if target is None or target.name != state:
+            fail(f"mt6785.dtb i2c0 {prop} does not reference expected {state} node")
+        pin_node = find_child(target, "pins_cmd_dat")
+        if pin_node is None:
+            fail(f"mt6785.dtb touch pinctrl state {state} lacks pins_cmd_dat")
+        expected_pins, expected_flags = touch_state_expect[state]
+        raw_pins = pin_node.props.get("pinmux", b"")
+        if len(raw_pins) != 4 * len(expected_pins) or struct.unpack(
+            f">{len(expected_pins)}I", raw_pins
+        ) != expected_pins:
+            fail(f"mt6785.dtb touch pinctrl state {state} has unexpected pinmux")
+        for flag in expected_flags:
+            if flag not in pin_node.props:
+                fail(f"mt6785.dtb touch pinctrl state {state} lacks {flag}")
+    print(
+        "OK   mt6785.dtb i2c0 carries all stock touch pinctrl states "
+        "(ts_int/reset active/suspend, ts_i2c_mode, ts_eint_high)"
     )
 
     ov = overlay_info(dtbo_root, dtb_root, "rosemary.dtbo")
