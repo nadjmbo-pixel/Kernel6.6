@@ -55,6 +55,24 @@ grep -q '^[[:space:]]*ts_int_active: ts_int_active {$' \
   "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
 grep -q '^[[:space:]]*pinctrl-6 = <&ts_eint_high>;$' \
   "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+for label in dsi_te gpio_usage_mapping i2c1 i2c8 irq_nfc irtx_pwm \
+  main_pmic msdc1_ins mt6360_pmu mt_pmic_vfp_ldo_reg mt_pmic_vtp_ldo_reg \
+  pmic_clock_buffer_ctrl smart_pa subpmic_pmu_eint tcpc_pd thermal_message \
+  touch xiaomi_touch; do
+  if ! grep -q "^[[:space:]]*\([[:alnum:]_-]*: \)*${label}: " \
+    "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"; then
+    echo "ERROR: mt6785.dtsi lacks stock DTBO fixup label: ${label}" >&2
+    exit 1
+  fi
+done
+grep -q '^[[:space:]]*compatible = "mediatek, DSI_TE-eint", "mediatek, dsi_te-eint";$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*i2c1: i2c@11008000 {$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*i2c8: i2c@1101b000 {$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*pmic: main_pmic: mt6359p {$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
 grep -q 'NBKERNEL safety: never stage dtbo/vendor_dlkm/system_dlkm images.' \
   "${KERN}/build.sh"
 grep -q 'NBKERNEL safety: reject the unreviewed upstream tuna example template.' \
@@ -76,7 +94,7 @@ printf '    %s\n' \
   "device-modules/drivers/dma-buf/heaps/Kconfig" \
   "device-modules/drivers/dma-buf/heaps/Makefile" \
   "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)" \
-  "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi (stock touch pinctrl states on i2c0)" \
+  "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi (stock touch pinctrl states on i2c0 + 18 stock DTBO fixup labels)" \
   "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig" \
   "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected)" \
   "mediatek-modules/udc/Kbuild (udc_lib built-in with ECCCI; Z_PREFIX; external module path preserved)" \

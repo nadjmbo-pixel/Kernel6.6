@@ -115,6 +115,12 @@ def prop_first(value: bytes) -> str:
     return values[0] if values else ""
 
 
+def prop_cells(value: bytes) -> list[int]:
+    if len(value) % 4:
+        return []
+    return list(struct.unpack(f">{len(value) // 4}I", value))
+
+
 def nice(value: bytes) -> str:
     return ", ".join(prop_strings(value))
 
@@ -495,7 +501,7 @@ def main() -> int:
             / "work/upstream/device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
         )
         dtsi_text = mt6785_dtsi.read_text(encoding="utf-8", errors="replace")
-        for needle in (
+        dtsi_needles = (
             "ts_int_active: ts_int_active {",
             "ts_reset_active: ts_reset_active {",
             "ts_int_suspend: ts_int_suspend {",
@@ -504,9 +510,29 @@ def main() -> int:
             "ts_eint_high: ts_eint_high {",
             'pinctrl-names = "default", "ts_int_active",',
             "pinctrl-6 = <&ts_eint_high>;",
-        ):
+            "dsi_te: dsi_te {",
+            'compatible = "mediatek, DSI_TE-eint", "mediatek, dsi_te-eint";',
+            "gpio_usage_mapping: gpio_usage_mapping {",
+            "i2c1: i2c@11008000 {",
+            "i2c8: i2c@1101b000 {",
+            "irq_nfc: irq_nfc {",
+            "irtx_pwm: irtx_pwm {",
+            "pmic: main_pmic: mt6359p {",
+            "msdc1_ins: msdc1_ins {",
+            "subpmic_mtk: mt6360_pmu: mt6360@34 {",
+            "mt6360_ldo1: mt_pmic_vfp_ldo_reg: ldo1 {",
+            "mt6360_ldo2: mt_pmic_vtp_ldo_reg: ldo2 {",
+            "pmic_clock_buffer_ctrl: pmic_clock_buffer_ctrl {",
+            "smart_pa: smart_pa {",
+            "subpmic_pmu_eint: mt6360_pmu_eint {",
+            "tcpc_pd: tcpc_pd {",
+            "thermal_message: thermal-message {",
+            "touch: touch {",
+            "xiaomi_touch: xiaomi-touch {",
+        )
+        for needle in dtsi_needles:
             if needle not in dtsi_text:
-                fail(f"patched mt6785.dtsi lacks touch pinctrl element: {needle!r}")
+                fail(f"patched mt6785.dtsi lacks expected DT/stock-fixup element: {needle!r}")
         build_sh = Path.cwd() / "work/upstream/kernel-6.6/build.sh"
         build_text = build_sh.read_text(encoding="utf-8", errors="replace")
         for needle in (
@@ -535,9 +561,9 @@ def main() -> int:
             fail("patched kernel Makefile lacks mediatek_modules/udc built-in rule")
         print(
             "OK   patched ION compat source, Kconfig, Makefile, defconfig, "
-            "mt6785.dts root compatible, mt6785.dtsi touch pinctrl states, "
-            "safe AnyKernel3 packaging and built-in MTK UDC zlib rules verified "
-            f"({ion_driver.stat().st_size} bytes)"
+            "mt6785.dts root compatible, mt6785.dtsi touch pinctrl states and "
+            "18 stock DTBO fixup labels, safe AnyKernel3 packaging and built-in "
+            f"MTK UDC zlib rules verified ({ion_driver.stat().st_size} bytes)"
         )
     else:
         print("NOTE patched upstream source tree not found from workspace; source checks skipped")
@@ -643,9 +669,233 @@ def main() -> int:
         fail("rosemary.dtbo has no root-level fragment nodes")
     missing_stock_targets = sorted(STOCK_OVERLAY_TARGET_LABELS - set(base_symbols))
     if missing_stock_targets:
-        warn(
+        fail(
             f"stock overlay target labels absent from new base ({len(missing_stock_targets)}): "
             f"{missing_stock_targets}"
+        )
+    for label in sorted(STOCK_OVERLAY_TARGET_LABELS):
+        symbol_path = base_symbols[label]
+        if find_path(dtb_root, symbol_path) is None:
+            fail(f"stock overlay fixup label {label!r} resolves to missing path {symbol_path!r}")
+
+    pio_phandle = prop_cells(touch_pio.props.get("phandle", b""))
+    if len(pio_phandle) != 1:
+        fail("mt6785.dtb pio node lacks single-cell phandle")
+    pio_phandle = pio_phandle[0]
+
+    def require_path(path: str) -> FdtNode:
+        node = find_path(dtb_root, path)
+        if node is None:
+            fail(f"mt6785.dtb lacks expected node {path}")
+        return node
+
+    def require_cells(node: FdtNode, prop: str, expected: list[int]) -> None:
+        actual = prop_cells(node.props.get(prop, b""))
+        if actual != expected:
+            fail(
+                f"mt6785.dtb {node.name} property {prop!r} cells {actual} "
+                f"!= expected {expected}"
+            )
+
+    def require_compat(node: FdtNode, expected: str) -> None:
+        if expected not in prop_strings(node.props.get("compatible", b"")):
+            fail(f"mt6785.dtb {node.name} lacks compatible {expected!r}")
+
+    def require_prop_string(node: FdtNode, prop: str, expected: str) -> None:
+        if prop_first(node.props.get(prop, b"")) != expected:
+            fail(
+                f"mt6785.dtb {node.name} {prop!r}={prop_first(node.props.get(prop, b''))!r} "
+                f"!= expected {expected!r}"
+            )
+
+    def require_pio_irq(node: FdtNode, pin: int, irq_type: int) -> None:
+        parent = prop_cells(node.props.get("interrupt-parent", b""))
+        if parent != [pio_phandle]:
+            fail(f"mt6785.dtb {node.name} interrupt-parent does not reference pio")
+        actual = prop_cells(node.props.get("interrupts", b""))
+        if actual != [pin, irq_type]:
+            fail(
+                f"mt6785.dtb {node.name} interrupts {actual} != expected "
+                f"2-cell [{pin}, {irq_type}]"
+            )
+
+    # Validate the 18 nodes/labels required by the stock HyperOS/Ship DTBO.
+    dsi_te = require_path("/dsi_te")
+    require_compat(dsi_te, "mediatek, DSI_TE-eint")
+    require_prop_string(dsi_te, "status", "okay")
+    require_pio_irq(dsi_te, 43, 1)  # IRQ_TYPE_EDGE_RISING
+
+    usage = require_path("/gpio_usage_mapping")
+    require_compat(usage, "mediatek,gpio_usage_mapping")
+    for prop_name, pin in (
+        ("GPIO_SIM1_SIO", 0x80),
+        ("GPIO_SIM1_SRST", 0x81),
+        ("GPIO_SIM1_SCLK", 0x82),
+        ("GPIO_SIM2_SCLK", 0x83),
+        ("GPIO_SIM2_SRST", 0x84),
+        ("GPIO_SIM2_SIO", 0x85),
+        ("GPIO_SIM1_HOT_PLUG", 0x8C),
+        ("GPIO_SIM2_HOT_PLUG", 0x8D),
+    ):
+        require_cells(usage, prop_name, [pio_phandle, pin, 0])
+
+    irq_nfc = require_path("/irq_nfc")
+    require_compat(irq_nfc, "mediatek,irq_nfc-eint")
+    require_pio_irq(irq_nfc, 31, 4)  # IRQ_TYPE_LEVEL_HIGH
+
+    irtx_pwm = require_path("/irtx_pwm")
+    require_compat(irtx_pwm, "mediatek,irtx-pwm")
+    require_cells(irtx_pwm, "pwm_ch", [0])
+    require_cells(irtx_pwm, "pwm_data_invert", [0])
+
+    msdc1_ins = require_path("/msdc1_ins")
+    require_pio_irq(msdc1_ins, 8, 8)  # IRQ_TYPE_LEVEL_LOW
+
+    clkbuf = require_path("/pmic_clock_buffer_ctrl")
+    require_compat(clkbuf, "mediatek,pmic_clock_buffer")
+    require_cells(clkbuf, "mediatek,clkbuf-quantity", [7])
+    require_cells(clkbuf, "mediatek,clkbuf-config", [2, 1, 1, 2, 0, 0, 1])
+    require_cells(clkbuf, "mediatek,clkbuf-output-impedance", [4, 4, 4, 4, 0, 0, 4])
+    require_cells(clkbuf, "mediatek,clkbuf-controls-for-desense", [0, 4, 0, 3, 0, 0, 0])
+
+    smart_pa = require_path("/smart_pa")
+    require_pio_irq(smart_pa, 69, 8)  # IRQ_TYPE_LEVEL_LOW
+
+    subpmic_eint_path = base_symbols["subpmic_pmu_eint"]
+    if subpmic_eint_path != "/mt6360_pmu_eint":
+        fail(f"subpmic_pmu_eint resolves to {subpmic_eint_path!r}, expected /mt6360_pmu_eint")
+    require_pio_irq(require_path(subpmic_eint_path), 16, 2)  # IRQ_TYPE_EDGE_FALLING
+
+    tcpc_pd = require_path("/tcpc_pd")
+    require_pio_irq(tcpc_pd, 7, 2)  # IRQ_TYPE_EDGE_FALLING
+
+    thermal = require_path("/thermal-message")
+    require_prop_string(thermal, "board-sensor", "VIRTUAL-SENSOR")
+
+    touch_root = require_path("/touch")
+    require_compat(touch_root, "goodix,touch")
+    require_compat(touch_root, "mediatek,touch")
+    require_pio_irq(touch_root, 1, 2)  # IRQ_TYPE_EDGE_FALLING
+    require_cells(touch_root, "focaltech,eint-gpio", [pio_phandle, 1, 0])
+    require_cells(touch_root, "focaltech,reset-gpio", [pio_phandle, 2, 0])
+    require_cells(touch_root, "tpd-resolution", [1080, 2160])
+    require_prop_string(touch_root, "tpd-cfg-version", "config19")
+    ldo2_node = require_path(base_symbols["mt_pmic_vtp_ldo_reg"])
+    touch_vtouch = prop_cells(touch_root.props.get("vtouch-supply", b""))
+    ldo2_phandle = prop_cells(ldo2_node.props.get("phandle", b""))
+    if touch_vtouch != ldo2_phandle:
+        fail("mt6785.dtb /touch vtouch-supply does not reference mt_pmic_vtp_ldo_reg")
+
+    xiaomi_path = base_symbols["xiaomi_touch"]
+    if xiaomi_path != "/xiaomi-touch":
+        fail(f"xiaomi_touch resolves to {xiaomi_path!r}, expected /xiaomi-touch")
+    xiaomi = require_path(xiaomi_path)
+    require_compat(xiaomi, "xiaomi-touch")
+    require_prop_string(xiaomi, "touch,name", "xiaomi-touch")
+    require_prop_string(xiaomi, "status", "okay")
+
+    main_pmic = require_path(base_symbols["main_pmic"])
+    if not main_pmic.name.startswith("mt6359p"):
+        fail(f"main_pmic resolves to unexpected node {main_pmic.name}")
+    require_compat(main_pmic, "mediatek,mt6359p")
+    require_pio_irq(main_pmic, 193, 4)  # IRQ_TYPE_LEVEL_HIGH
+
+    mt6360_pmu = require_path(base_symbols["mt6360_pmu"])
+    if mt6360_pmu.name != "mt6360@34":
+        fail(f"mt6360_pmu resolves to unexpected node {mt6360_pmu.name}")
+    require_compat(mt6360_pmu, "mediatek,mt6360")
+
+    vfp = require_path(base_symbols["mt_pmic_vfp_ldo_reg"])
+    if vfp.name != "ldo1":
+        fail(f"mt_pmic_vfp_ldo_reg resolves to unexpected node {vfp.name}")
+    require_prop_string(vfp, "regulator-name", "VFP")
+
+    vtp = require_path(base_symbols["mt_pmic_vtp_ldo_reg"])
+    if vtp.name != "ldo2":
+        fail(f"mt_pmic_vtp_ldo_reg resolves to unexpected node {vtp.name}")
+    require_prop_string(vtp, "regulator-name", "vtp")
+
+    i2c1 = require_path("/soc/i2c@11008000")
+    require_compat(i2c1, "mediatek,mt6781-i2c")
+    require_compat(i2c1, "mediatek,mt8183-i2c")
+    require_cells(i2c1, "reg", [0, 0x11008000, 0, 0x1000, 0, 0x11000100, 0, 0x80])
+    require_cells(i2c1, "interrupts", [0, 106, 8])  # GIC_SPI 106 LEVEL_LOW
+    require_cells(i2c1, "clock-div", [1])
+    require_cells(i2c1, "clock-frequency", [400000])
+    require_cells(i2c1, "#address-cells", [1])
+    require_cells(i2c1, "#size-cells", [0])
+    require_cells(i2c1, "scl-gpio-id", [61])
+    require_cells(i2c1, "sda-gpio-id", [62])
+    require_prop_string(i2c1, "status", "okay")
+    if "i2c1_pins" not in base_symbols:
+        fail("stock DTBO fixup requires i2c1 pin state missing from mt6785.dtb")
+    i2c1_pins = require_path(base_symbols["i2c1_pins"])
+    require_cells(i2c1, "pinctrl-0", prop_cells(i2c1_pins.props.get("phandle", b"")))
+
+    i2c8 = require_path("/soc/i2c@1101b000")
+    require_compat(i2c8, "mediatek,mt6781-i2c")
+    require_compat(i2c8, "mediatek,mt8183-i2c")
+    require_cells(i2c8, "reg", [0, 0x1101b000, 0, 0x1000, 0, 0x11000780, 0, 0x80])
+    require_cells(i2c8, "interrupts", [0, 113, 8])  # GIC_SPI 113 LEVEL_LOW
+    require_cells(i2c8, "clock-div", [1])
+    require_cells(i2c8, "clock-frequency", [400000])
+    require_cells(i2c8, "#address-cells", [1])
+    require_cells(i2c8, "#size-cells", [0])
+    require_prop_string(i2c8, "status", "okay")
+
+    if prop_cells(touch_pio.props.get("#interrupt-cells", b"")) != [2]:
+        fail("mt6785.dtb pio #interrupt-cells is not 2; 6.6 eint xlate expects 2-cell specs")
+    print(
+        f"OK   all {len(STOCK_OVERLAY_TARGET_LABELS)} stock DTBO fixup labels resolve "
+        "and required base nodes/properties are valid for 6.6 two-cell pio IRQs"
+    )
+
+    warn(
+        "pio uses #interrupt-cells=<2>; stock DTBO 4-cell pio interrupts become two "
+        "2-cell specs (IRQ index 0 preserves pin/type, extra/second spec is ignored or "
+        "out-of-range); audited 6.6 consumers request index 0 only but NEEDS_DEVICE_TEST"
+    )
+    if find_child(touch_i2c0, "touchscreen@38") is not None and find_child(touch_i2c0, "goodix-gtx8@5d") is not None:
+        warn(
+            "stock DTBO adds i2c0/touch@0 (focaltech,fts, reg 0x38) next to base "
+            "i2c0/touchscreen@38 (focaltech,ft3418, reg 0x38); i2c_check_addr_busy "
+            "rejects one of the duplicate 0x38 clients and stock 'focaltech,fts' does "
+            "not match 6.6 focaltech-ft3418 (only 'focaltech,ft3418'); NEEDS_DEVICE_TEST"
+        )
+    if "# CONFIG_TOUCHSCREEN_FOCALTECH_TOUCH is not set" in config_lines:
+        warn(
+            "CONFIG_TOUCHSCREEN_FOCALTECH_TOUCH is unset; stock DTBO touch@0 and root "
+            "/touch legacy tpd nodes have no matching 6.6 touch driver for the fts path"
+        )
+    goodix = find_child(touch_i2c0, "goodix-gtx8@5d")
+    if goodix is not None and "goodix,gt9886" in prop_strings(goodix.props.get("compatible", b"")):
+        warn(
+            "stock DTBO overwrites goodix-gtx8@5d compatible with only 'goodix,gt9885' "
+            "(drops 'goodix,gt9886'); 6.6 GT9886 driver matches both strings; "
+            "NEEDS_DEVICE_TEST"
+        )
+    warn(
+        "stock DTBO overwrites i2c0 pinctrl states with overlay-local nodes; its "
+        "int_active contains malformed 'bias-pill-up' (ignored by 6.6 pinconf parser, "
+        "so pull-up is lost); base ts_* states only apply when stock DTBO is absent; "
+        "NEEDS_DEVICE_TEST"
+    )
+    if "# CONFIG_MTK_IRTX_PWM_SUPPORT is not set" in config_lines:
+        warn(
+            "irtx_pwm exists for stock DTBO fixup compatibility; "
+            "CONFIG_MTK_IRTX_PWM_SUPPORT is unset and 6.6 mtk_irtx_pwm expects "
+            "pwm-ch/pwm-data-invert/pwm-supply while stock uses pwm_ch/pwm_data_invert"
+        )
+    if "# CONFIG_MTK_CLKBUF_CTRL is not set" in config_lines:
+        warn(
+            "pmic_clock_buffer_ctrl uses stock compatible 'mediatek,pmic_clock_buffer'; "
+            "CONFIG_MTK_CLKBUF_CTRL is unset and 6.6 clkbuf matches "
+            "'mediatek,mt6359p-clkbuf' under the PMIC mfd; node is fixup-passive"
+        )
+    if "CONFIG_NFC_ST21NFC=y" in config_lines:
+        print(
+            "NOTE irq_nfc root node is fixup-passive; 6.6 st21nfc binds i2c3/st21nfc@8 "
+            "and uses irq-gpios GPIO31 directly (NEEDS_DEVICE_TEST)"
         )
 
     dt_heaps = collect_dt_heaps(dtb_root)
