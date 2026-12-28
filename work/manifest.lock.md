@@ -52,6 +52,10 @@ authorizes flashing or device-side testing.
   `mediatek-modules-0002-udc-zprefix-symbols.patch` adds `-DZ_PREFIX` to
   avoid zlib symbol collisions (e.g. `crc32` with nanohub `comms.c`);
   cloud run `52271593685` (`d4b776c`) compile/link/validation succeeded.
+  Remediation patch `device-modules-0003-mt6785-touch-pinctrl.patch` adds the
+  six stock touch pinctrl states under `pio` and links them on `i2c0`
+  (commit `ab4aa0e`); cloud run `52278955055` (8-patch set) compile/link/
+  validation succeeded with the states verified in built `mt6785.dtb`.
   `met_drv_v3` remains unintegrated.
 - Kernel `drivers/Kconfig` sources `drivers/kernelsu/Kconfig` and
   `drivers/Makefile` adds `obj-$(CONFIG_KSU) += kernelsu/`.

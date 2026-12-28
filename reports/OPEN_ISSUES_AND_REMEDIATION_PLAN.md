@@ -3,7 +3,7 @@
 **Project:** `nadjmbo-pixel/Kernel6.6`  
 **Target:** Xiaomi Redmi Note 10S (`rosemary`, MT6785, model `M2101K7BNY`)  
 **Current decision:** **BLOCKED / NO-GO for packaging, flashing, or device testing**  
-**Branch:** `remediation/6.6-rosemary` (latest source commit `d4b776c`, 2026-12-28)
+**Branch:** `remediation/6.6-rosemary` (latest source commit `ab4aa0e`, 2026-12-28)
 **Purpose:** Give the implementation agent a concrete, evidence-driven remediation backlog. Source-level fixes are now being implemented and cloud-compiled, but compatibility with the owner's ROM is **not** proven.
 
 > Safety rule: A successful compile or static validation is not proof of bootability. Do not create, publish, recommend, or flash a boot ZIP while any hard blocker remains unresolved. Do not write to a device or partition. No device-side testing is authorized by this task.
@@ -18,11 +18,13 @@
   - `4e512ff` — add `mediatek,MT6785` stock root compatible while keeping `mediatek,mt6785`; harden `build.sh`/AnyKernel3 against `dtbo`/`vendor_dlkm`/`system_dlkm` staging and flashing.
   - `6b35308` — build the real in-tree MTK UDC zlib library (`mediatek_modules/udc`) built-in when `CONFIG_MTK_ECCI_DRIVER=y`, preserving external-module builds; fix `verify-artifacts.py` root-compatible parsing bug found in run `52265116429`.
   - `d4b776c` — add `-DZ_PREFIX` to the UDC zlib build (`mediatek-modules-0002-udc-zprefix-symbols.patch`) after run `52268187431` failed at final link with duplicate `crc32` between nanohub `comms.o` and `mediatek_modules/udc/crc32.o`.
+  - `ab4aa0e` — restore the stock touch pinctrl states on `i2c0` (`device-modules-0003-mt6785-touch-pinctrl.patch`, SHA-256 `f2538c38c33e70b06191757159e34ee33caa2b294f5880734a5a9c7bb919f8b6`) and add source/DTB checks for them in `scripts/verify-artifacts.py` and `scripts/apply-remediation-patches.sh`.
 - Cloud remediation runs so far:
   - **`52262438433`** (commit `1019f74`) — **failed compile** with 12 clang errors in `mtk_ion_compat.c` (`no member named 'iova'`; union member is `get_iova`). No other compile errors were reported. Fixed by `e01e2ee`.
   - **`52265116429`** (commit `4e512ff`) — **compile succeeded** at `2026-12-28T09:38:03Z` (13m47s, exit 0) with `CONFIG_MTK_ION_COMPAT=y`, the `mtk_ion_compat` marker linked into `Image`, and `mt6785.dtb` root compatible `"mediatek,MT6785", "mediatek,mt6785"`. Static validation exited 1 only because `verify-artifacts.py` called `.decode()` on an already-decoded string (line 518); fixed by `6b35308` and locally re-tested.
   - **`52268187431`** (commit `6b35308`) — 6-patch set applied; UDC zlib objects (`adler32.o`, `crc32.o`, `zutil.o`, `deflate.o`, `trees.o`, `udc_lib_main.o`) compiled cleanly with no errors or warnings, but build failed at final link at `2026-12-28T09:52:18Z`: `ld.lld: error: duplicate symbol: crc32` defined in both `sensorHub/nanohub/comms.o` and `mediatek_modules/udc/crc32.o`. Fixed by `d4b776c`.
   - **`52271593685`** (commit `d4b776c`) — 7-patch set applied (including `-DZ_PREFIX`); build started `2026-12-28T10:04:11Z`, finished `10:16:52Z` in `12m33s`, exit 0, `build-status.txt=0`; all six UDC zlib objects compiled and `mediatek_modules/udc/built-in.a` linked; `validation-status.txt=0` with 9 compatibility warnings and both `mtk_ion_compat` and MTK UDC zlib built-in markers present in `Image`; `mt6785.dtb` compatible `mediatek,MT6785, mediatek,mt6785`; 0 `.ko` files. Static validation passed (format/config only; boot/runtime compatibility NOT proven).
+  - **`52278955055`** (commit `ab4aa0e`) — 8-patch set applied (all 8 verified, including `device-modules-0003` touch pinctrl); build started `2026-12-28T10:49:58Z`, finished `11:09:22Z` (wall `19m24s`; `build.sh` reported `19m15s`), exit 0, `build-status.txt=0`; `validation-status.txt=0` with 9 compatibility warnings; `mt6785.dtb` now 148,677 B, 639 nodes, 3,637 properties, 424 symbols, with root compatible `mediatek,MT6785, mediatek,mt6785` and `/soc/i2c@11007000` carrying all seven stock touch pinctrl states; `rosemary.dtbo` and `dtbo.img` unchanged; both ION and UDC markers present in `Image`; 0 `.ko` files. Static validation passed (format/config only; boot/runtime compatibility NOT proven).
 - The compatibility report still says **BLOCKED / NO-GO**. No successful boot test on the target device is documented.
 - The supplied boot image is a custom TWRP ramdisk + 4.19.325 hyperkernel image, not a verified untouched stock recovery/boot image. A verified restore route has not been established.
 
@@ -65,7 +67,7 @@
 
 ### P0 — DTB / DTBO and board hardware mismatch
 
-**Status:** `IN_PROGRESS` — root compatible fixed and compiled; overlay/hardware deltas remain `OPEN`.
+**Status:** `IN_PROGRESS` — root compatible and touch pinctrl states fixed and compiled; remaining overlay/hardware deltas remain `OPEN`.
 
 **Evidence**
 - Original new base DTB reported `compatible = "mediatek,mt6785"`, while the stock base uses `"mediatek,MT6785"`.
@@ -73,7 +75,7 @@
 - The new base and overlay still differ substantially from stock structures and compatible strings:
   - 18 stock overlay fixup labels are absent from the new base, including `touch`, `xiaomi_touch`, `dsi_te`, `main_pmic`, `mt6360_pmu`, `tcpc_pd` and others.
   - 32 stock overlay compatibles lack a counterpart in the new overlay; 13 are absent from both new overlay and new base: `focaltech,fts`, `mediatek,CAMERA_MAIN_AF`, `mediatek,adc_channel`, `mediatek,ccu_sensor_i2c_7_hw`, `mediatek,i2c_lcd_bias`, `mediatek,mtk-usb`, `mediatek,nfc`, `mediatek,subpmic`, `mediatek,subpmic_ldo`, `mediatek,subpmic_pmic`, `mediatek,usb_c_pinctrl`, `mediatek,usb_type_c`, `mediatek,vproc_buck`.
-  - Touch pinctrl gap: stock overlay fragment@0 applies `pinctrl-names = default,ts_int_active,ts_reset_active,ts_int_suspend,ts_reset_suspend,ts_i2c_mode,ts_eint_high` to `i2c0` with pin states in fragment@3; new `i2c0` has only `default` (`i2c0_pins`). GT9886 `goodix_ts_pinctrl_init()` looks up those optional states on the i2c adapter parent and continues when missing; FT3418 uses `reset-gpios`/IRQ directly. Pin-mux correctness is `NEEDS_DEVICE_TEST` and remains unpatched.
+  - Touch pinctrl gap fixed by `device-modules-0003-mt6785-touch-pinctrl.patch` (commit `ab4aa0e`): stock overlay fragment@0 (target `i2c0`) applies `pinctrl-names = default,ts_int_active,ts_reset_active,ts_int_suspend,ts_reset_suspend,ts_i2c_mode,ts_eint_high` and fragment@3 (target `pio`) defines those states; the patch adds the six state nodes under `pio` with stock pinmux/GPIO values (GPIO1 `0x100`, GPIO2 `0x200`, i2c GPIO51/52 `0x3301`/`0x3401`; stock `bias-pill-up` typo corrected to standard `bias-pull-up`) and links them as `pinctrl-1`..`pinctrl-6` on `i2c0` while keeping `pinctrl-0 = <&i2c0_pins>`. GT9886 `goodix_ts_pinctrl_init()` looks up `ts_i2c_mode`/active/suspend states on the i2c adapter parent; FT3418 uses `reset-gpios`/IRQ directly. Run `52278955055` built `mt6785.dtb` (148,677 B, SHA-256 `a1605b08859fd8829ba9e4f421e22e9e690a6bcab16fd40f4b2bde2b1597d385`) confirms the seven `i2c0` `pinctrl-names`, all six resolved state phandles, expected pinmux values and flags. Runtime pin-mux/probe behavior remains `NEEDS_DEVICE_TEST`.
   - Fingerprint/fragment parity: stock base `fpsensor_finger` already had `mediatek,fingerprint`/`mediatek,goodix-fp` and FPC/Goodix drivers were built in stock config; stock overlay supplied `fpc_tee@0` under spi0, raw `#vfp-supply` (not `VFP-supply`) and pinctrl fragments, while new base places `VFP-supply`/pinctrl states on both nodes. Run `52271593685` artifacts contain all built-in drivers and nodes; runtime probe/ABI remains `NEEDS_DEVICE_TEST`.
   - Display panel properties differ: new overlay names `dsi_panel_k7_38_0c_0a_fhdp_video`; stock overlay names `nt35695_fhd_dsi_cmd_truly_rt5081_drv`. The actual panel variant is not conclusively established.
 - Generated `dtbo.img` is a valid DTBO v0 table (`total_size=18,432`, entry size `15,985` at offset `2,048`) and differs from the stock DT table (`total_size=50,512`, entry size `50,448` at offset `64`); it is not padded to the 8 MiB partition size. Bootloader acceptance is unverified.
@@ -125,7 +127,7 @@
 
 **Evidence**
 - Target boot reference uses boot header v2, 2048-byte pages and a DT table layout.
-- Run `52271593685`: `Image.gz` 19,559,175 bytes (SHA-256 `accab63d4f419615909d04af9eddf24f6d3218c1f08aaf1f2c61ba27744a037e`), exceeds stock boot kernel section (16,670,459 B) by 2,888,716 B; arithmetic with stock ramdisk/DT table gives aligned end 59,422,720 B and 7,686,144 B (7.330 MiB) headroom under 64 MiB, but boot v2 repack/DT-table layout and bootloader acceptance are unverified. (Historical run `52265116429` had `Image.gz` 19,537,797 bytes, 7,708,672 B headroom.)
+- Run `52278955055`: `Image.gz` 19,559,108 bytes (SHA-256 `c47e9ddb84e1278fc5726c9b34d6e7018f74be5304ba419206fff2a35dd9426e`), exceeds stock boot kernel section (16,670,459 B) by 2,888,649 B; arithmetic with stock ramdisk/DT table gives aligned end 59,422,720 B and 7,686,144 B (7.330 MiB) headroom under 64 MiB, but boot v2 repack/DT-table layout and bootloader acceptance are unverified. (Historical runs `52271593685` and `52265116429` had `Image.gz` 19,559,175 B and 19,537,797 B respectively.)
 - `build.sh -c -k` does not create an AnyKernel3 ZIP. The reviewed `kernel-6.6-0002-safe-anykernel3-no-dtbo.patch` (SHA-256 `38f68e4d062d75c94bbefe9ed4285118f1f1c64cf6f860c2b7675139badc8264`) hardens `build.sh`:
   - strips staged `dtbo`/`dtbo.img`/`vendor_dlkm`/`vendor_dlkm.img`/`system_dlkm`/`system_dlkm.img`;
   - rejects the unreviewed upstream example template (`device.name1=maguro`/`BLOCK=/dev/block/platform/omap`) so `package()` fails closed;
@@ -150,7 +152,7 @@
 
 - **Hybrid ROM:** HyperOS 4 / Android 17 system (SDK 37) paired with MIUI 14 / Android 12 vendor (VNDK 31); do not assume Android 17 vendor HAL compatibility.
 - **UFS:** New config lacks some stock UFS features and Xiaomi-specific hooks used by `mi_memory`; 6.6 vendor UFS feature code is unreferenced/dead. Treat storage and boot-critical.
-- **Touch/fingerprint:** New driver selections differ from stock FTS/GTX8; confirm actual controller/panel variants and HAL ABI. Built-in FPC/Goodix fingerprint drivers, DT nodes and symbols are statically verified in run `52271593685`, but runtime probe/ABI remains unverified. Touch pinctrl states from stock overlay are absent on new `i2c0` (optional in GT9886 source), so pin-mux correctness needs device test.
+- **Touch/fingerprint:** New driver selections differ from stock FTS/GTX8; confirm actual controller/panel variants and HAL ABI. Built-in FPC/Goodix fingerprint drivers, DT nodes and symbols are statically verified in runs `52271593685`/`52278955055`, but runtime probe/ABI remains unverified. Stock touch pinctrl states are now present on new `i2c0` and verified in the run `52278955055` DTB (`ab4aa0e`), but runtime pin-mux/probe behavior still needs device test.
 - **NFC:** New ST21NFC implementation differs from stock MTK NFC DT arrangement; confirm hardware/ioctl compatibility.
 - **Display/power/charging/thermal/camera/audio:** Successful DTS compilation does not prove runtime binding or correct regulator/clock/IOMMU/power-domain/HAL behavior.
 - **Kernel config hardening:** LTO/CFI/SCS and module-signature settings need review against all in-kernel modules; do not weaken security settings merely to silence a failure.

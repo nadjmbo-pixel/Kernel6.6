@@ -47,7 +47,15 @@ build artifacts.
     validation `validation-status.txt=0` with 9 compatibility warnings, all
     six `mediatek_modules/udc` objects compiled and `mediatek_modules/udc/
     built-in.a` created, both `mtk_ion_compat` and UDC zlib built-in markers
-    present in `Image`.
+    present in `Image`;
+  - run `52278955055` (commit `ab4aa0e`, 8-patch set adding stock touch
+    pinctrl states on `i2c0`) **compiled, linked and validated successfully**:
+    build `build-status.txt=0` finished `2026-12-28T11:09:22Z` (wall
+    `19m24s`, `build.sh` reported `19m15s`, exit 0), validation
+    `validation-status.txt=0` with 9 compatibility warnings; built
+    `mt6785.dtb` is 148,677 B with 639 nodes, 3,637 properties and 424 symbols,
+    carrying the dual root compatible plus all seven stock touch pinctrl
+    states on `i2c0`; `Image.gz` is 19,559,108 B; zero `.ko` files.
 - **Device status:** no device was contacted; nothing was flashed, booted, or
   written to any partition. Bootability and ROM compatibility are **not**
   proven by compilation.
@@ -65,6 +73,7 @@ build artifacts.
 | `52265116429` | `4e512ffbc233` | **compile success, validation script error** | Build started `2026-12-28T09:24:10Z`; 4-patch remediation set applied (ION compat driver + `mt6785.dts` stock compatible + AnyKernel3 guard + defconfig). Kernel build finished `09:38:03Z` in `13m47s`, exit 0, `build-status.txt=0`. `Image`, `Image.gz`, `System.map`, `.config`, DTBs/DTBOs and `dtbo.img` produced; `mtk_ion_compat` marker present in `Image`; `mt6785.dtb` root compatible `"mediatek,MT6785", "mediatek,mt6785"`. `validation-status.txt=1` because `scripts/verify-artifacts.py` line 518 threw `AttributeError: 'str' object has no attribute 'decode'` on root compatible parsing. ccache 4212/4217 hits (99.88%), 5 misses. Verifier fixed in `6b35308`; local re-run against these artifacts with the new UDC-marker check skipped (pre-UDC image) yielded exit 0 and 9 warnings. |
 | `52268187431` | `6b3530802df4` | **failure (UDC link duplicate `crc32`)** | Build started `2026-12-28T09:42:54Z`; 6-patch set applied (adds built-in `mediatek_modules/udc` zlib + verifier fix; `mediatek-modules-0001` + `kernel-6.6-0003`). `adler32.o`, `crc32.o`, `zutil.o`, `deflate.o`, `trees.o`, `udc_lib_main.o` compiled with no errors or warnings, and ECCCI `udc/udc.o`/`port_udc.o` compiled. Build finished `09:52:18Z` exit 1 at final `LD vmlinux.o`: `duplicate symbol: crc32` between `kernel_device_modules-6.6/drivers/misc/mediatek/sensor/1.0/sensorHub/nanohub/comms.o` and `mediatek_modules/udc/crc32.o`. `build-status.txt=1`, `validation-status.txt=0` (skipped). ccache 4193/4201 hits (99.81%), 8 misses. Fixed by `d4b776c` adding `-DZ_PREFIX`. |
 | `52271593685` | `d4b776c43821` | **success (compile + link + validation)** | Build started `2026-12-28T10:04:11Z`; 7-patch remediation set applied (all 7 patches verified, hashes in `remediation-patches.sha256`). Kernel build finished `10:16:52Z` in `12m33s`, exit 0, `build-status.txt=0`; `validation-status.txt=0`, `STATIC VALIDATION PASSED (format/config only; boot compatibility NOT proven)` with 9 compatibility warnings. All UDC zlib objects (`adler32.o`, `crc32.o`, `zutil.o`, `deflate.o`, `trees.o`, `udc_lib_main.o`) compiled and `mediatek_modules/udc/built-in.a` created; `Image` contains both `mtk_ion_compat` and MTK UDC zlib built-in markers; `.config` has `CONFIG_MTK_ION_COMPAT=y`; `mt6785.dtb` root compatible `"mediatek,MT6785", "mediatek,mt6785"`; 0 `.ko` files. ccache 4213/4223 hits (99.76%), 10 misses. Artifact hashes in §5.6. |
+| `52278955055` | `ab4aa0e3c4fc` | **success (compile + link + validation)** | Build started `2026-12-28T10:49:58Z`; 8-patch remediation set applied (all 8 verified, adding `device-modules-0003-mt6785-touch-pinctrl.patch` and verifier/apply-script checks). Kernel build finished `11:09:22Z` (wall `19m24s`; `build.sh` reported built in `19m15s`), exit 0, `build-status.txt=0`; `validation-status.txt=0` with 9 compatibility warnings. Built `mt6785.dtb` is 148,677 B, 639 nodes, 3,637 properties, 424 symbols; root compatible `"mediatek,MT6785", "mediatek,mt6785"`; `i2c0` has all seven stock touch pinctrl names and six verified state phandles/pinmux values; `rosemary.dtbo`/`dtbo.img` unchanged; 0 `.ko` files. ccache 4219/4223 hits (99.91%), 4 misses. Artifact hashes in §5.7. |
 
 ### Build-time changes made after the 70-minute runner termination
 
@@ -317,6 +326,8 @@ The extended verifier was re-tested locally against the exported run
 compatibility warnings. After remediation patches, the verifier also checks
 `CONFIG_MTK_ION_COMPAT=y`, the `mtk_ion_compat` marker in `Image`, the
 `mt6785.dts`/DTB dual root compatible (`"mediatek,MT6785", "mediatek,mt6785"`),
+the restored `mt6785.dtsi` touch pinctrl states on `i2c0` (source strings and
+built DTB node names/pinmux/flags/phandle targets),
 safe AnyKernel3 `build.sh` markers, and the built-in MTK UDC (`udc_lib`)
 rules plus `udc lib init` marker in `Image`.
 
@@ -430,6 +441,43 @@ Run `52271593685` applied all 7 remediation patches (hashes in
 - `Image`/`Image.gz`/`System.map` remain not bit-reproducible across runs due
   to ThinLTO; DTB/DTBO and `.config` identities match the previous run.
 
+### 5.7 Remediation artifact snapshot (run `52278955055`, commit `ab4aa0e`)
+
+Run `52278955055` applied all 8 remediation patches (including
+`device-modules-0003-mt6785-touch-pinctrl.patch`, SHA-256
+`f2538c38c33e70b06191757159e34ee33caa2b294f5880734a5a9c7bb919f8b6`) and
+completed compile/link/validation:
+
+| Artifact | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `Image` | 49,453,568 | `23eb5d74252b878bd9e669a02190c75a4776ea514269b0a587541dd83640e502` |
+| `Image.gz` | 19,559,108 | `c47e9ddb84e1278fc5726c9b34d6e7018f74be5304ba419206fff2a35dd9426e` |
+| `System.map` | 7,378,798 | `844016758a05b7dd1a51e47c7678b11cd635fcc3e99ad5d6520482f6a4d26ecc` |
+| `.config` | 247,406 | `7e6fdafc8437d79e5f8f14d57279ec9e58eb87bbf4fa87ff704e92eb54c909bb` |
+| `mt6785.dtb` | 148,677 | `a1605b08859fd8829ba9e4f421e22e9e690a6bcab16fd40f4b2bde2b1597d385` |
+| `rosemary.dtbo` | 15,985 | `d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff` |
+| `dtbo.img` | 18,432 | `b9ef9c3d086db823032aed700955a37c1bd2c6dbbd268c3dafb718427870f3b0` |
+
+- Validation: 9 compatibility warnings; `validation-status.txt=0`; zero built
+  `.ko` files; `CONFIG_MTK_ION_COMPAT=y`; `Image` has both `mtk_ion_compat` and
+  MTK UDC zlib built-in markers.
+- Built `mt6785.dtb`: 639 nodes, 3,637 properties, 424 symbols; root
+  compatible `"mediatek,MT6785", "mediatek,mt6785"`; `/soc/i2c@11007000`
+  `pinctrl-names` = `default,ts_int_active,ts_reset_active,ts_int_suspend,ts_reset_suspend,ts_i2c_mode,ts_eint_high`;
+  `pinctrl-0` -> `i2c0-pins`; `pinctrl-1`..`6` resolve to
+  `/soc/pinctrl@10005000/ts_*` nodes with pinmux `0x100`/`0x200`/`0x3301`/`0x3401`
+  and stock flags (`input-enable` + `bias-pull-up`, `output-high`, `output-low`).
+- `rosemary.dtbo` and `dtbo.img` are byte-identical to run `52271593685`
+  (same SHA-256); `.config` is also identical.
+- Boot-fit arithmetic: `Image.gz` 19,559,108 bytes exceeds the stock kernel
+  section by 2,888,649 bytes; with the stock ramdisk/DT-table reference,
+  aligned end 59,422,720 bytes leaves 7,686,144 bytes (7.330 MiB) headroom
+  under 64 MiB. Repacking/bootloader acceptance and all device runtime behavior
+  remain unverified (`NEEDS_DEVICE_TEST`).
+- `Image`/`Image.gz`/`System.map` remain not bit-reproducible across runs
+  (ThinLTO internal symbol/address differences), while `mt6785.dtb` changed
+  only due to the six added touch pinctrl states (148,677 B vs 147,550 B).
+
 ## 6. Interpretation boundary
 
 Cloud compilation succeeded and basic image/FDT/DT-config format checks pass,
@@ -447,16 +495,18 @@ compatibility verdict in `reports/COMPATIBILITY_REPORT.md`:
   `52271593685`) rather than a stub, but modem/UDC runtime parity is
   unverified; built-in touch/NFC/UFS paths exist but are unverified;
 - legacy ION now has a compiled-in `/dev/ion` compat driver over 6.6 MTK
-  DMA-BUF heaps (verified linked in run `52271593685`; first compiled in
-  `52265116429`), but runtime userspace ABI compatibility
+  DMA-BUF heaps (verified linked in runs `52271593685` and `52278955055`;
+  first compiled in `52265116429`), but runtime userspace ABI compatibility
   is unverified (`NEEDS_DEVICE_TEST`); secure INIT_ZERO/custom commands are
   unsupported by design, `mtk_2d_fr_region`(+aligned) and page-uncached heaps
   are unbacked (`ssheap` device absent, 2D_FR hardcoded off, TUI disabled),
   and system `libdmabufheap` ION helpers are stubs;
 - stock DTB/DTBO content and layout still differ from the 6.6 outputs (root
-  compatible now includes `mediatek,MT6785`, but 18 stock overlay fixup labels
-  are missing, 13 stock overlay compatibles are absent from new overlay/base,
-  and generated DTBO table layout/unpadded file differs);
+  compatible now includes `mediatek,MT6785` and i2c0 has the stock touch
+  pinctrl states verified in run `52278955055`, but 18 stock overlay fixup
+  labels are missing, 13 stock overlay compatibles are absent from new
+  overlay/base, and generated DTBO table layout/unpadded file differs; touch
+  variant/pin-mux runtime behavior is `NEEDS_DEVICE_TEST`);
 - the supplied boot image is already custom/TWRP + 4.19.325 and no verified
   untouched stock restore image exists; `build.sh` AnyKernel3 packaging is
   hardened to strip dtbo/dlkm writes and fails closed on the upstream example

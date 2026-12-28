@@ -40,6 +40,13 @@ cloud runner (not by editing upstream checkouts):
   (`build-status.txt=0`, `validation-status.txt=0`) with the UDC built-in
   marker present in `Image`. Modem UDC runtime parity remains
   **NEEDS_DEVICE_TEST**.
+- `ab4aa0e`: restore the stock touch pinctrl states on MT6785 `i2c0`
+  (`device-modules-0003-mt6785-touch-pinctrl.patch`, plus verifier/apply-script
+  checks) and rebuild in run `52278955055` (8-patch set, `build-status.txt=0`,
+  `validation-status.txt=0`, 9 warnings). Built `mt6785.dtb` now contains
+  `i2c0` `pinctrl-names` and all six `ts_*` state nodes/pinmux values from the
+  stock overlay; runtime touch probe/pin-mux parity remains
+  **NEEDS_DEVICE_TEST**.
 
 The verdict remains **BLOCKED / NO-GO**; none of these changes has been
 device-tested, and the remaining P0 gaps below are unresolved.
@@ -96,11 +103,11 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
 - `dtbo.img` is a DT table v0 with one 50,448-byte overlay at offset 64,
   identical to the overlay appended in the boot kernel; the file is 8 MiB
   padded (`8,388,608` bytes).
-- With the latest `Image.gz` from run `52271593685` (19,559,175 B) and the
+- With the latest `Image.gz` from run `52278955055` (19,559,108 B) and the
   existing stock ramdisk/DT-table reference: kernel offset 2,048; ramdisk
   offset 19,562,496; DT table offset 59,252,736; aligned end 59,422,720;
   **headroom 7,686,144 B (7.330 MiB)** under 64 MiB. The new `Image.gz`
-  exceeds the stock kernel section (16,670,459 B) by 2,888,716 B, so a boot
+  exceeds the stock kernel section (16,670,459 B) by 2,888,649 B, so a boot
   v2 repack and its DT-table layout are not verified.
 - Linux 6.6 upstream `build.sh` produces `Image.gz`, `mt6785.dtb`, and a
   freshly packed `dtbo.img` from `mt6785.dts` + `rosemary.dtso`. The device
@@ -127,15 +134,17 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
 - Stock base FDT: 168,385 B, 865 nodes, 3,932 properties, 313
   `__symbols__` entries; root `model = "MT6785"`,
   `compatible = "mediatek,MT6785"` (uppercase), 588 root children.
-- 6.6 `mt6785.dtb` (run `52271593685`; identical bytes to run `52265116429`
-  after `device-modules-0002` patch): 147,550 B, 627 nodes, 3,607 properties,
-  418 `__symbols__` entries; root
-  `model = "MediaTek MT6785"`,
+- 6.6 `mt6785.dtb` (run `52278955055` after `device-modules-0003` touch
+  pinctrl patch): 148,677 B, 639 nodes, 3,637 properties, 424 `__symbols__`
+  entries; root `model = "MediaTek MT6785"`,
   `compatible = "mediatek,MT6785", "mediatek,mt6785"` (both strings, stock
-  first), 95 root children. The root-compatible string mismatch is resolved
-  at source/static level; bootloader acceptance is still unverified.
-- Source sizes: `mt6785.dts` 209 B + `mt6785.dtsi` 148,572 B;
-  `rosemary.dtso` 14,461 B. Compilation of these files is not proof that
+  first), 95 root children. (Prior runs `52271593685`/`52265116429` without
+  touch pinctrl were 147,550 B, 627 nodes, 3,607 properties, 418 symbols.)
+  The root-compatible string mismatch is resolved at source/static level;
+  bootloader acceptance is still unverified.
+- Source sizes after `ab4aa0e`: `mt6785.dts` 209 B + `mt6785.dtsi`
+  149,696 B (up from 148,572 B with touch pinctrl states); `rosemary.dtso` 14,461 B.
+  Compilation of these files is not proof that
   regulators, power domains, IOMMU, storage, display, camera, modem, charging
   or touch bind correctly at runtime.
 - Compatible sets: stock base has 612 strings, new base 265; 140 are common,
@@ -426,17 +435,24 @@ This is the largest newly confirmed incompatibility.
   Stock config instead has `CONFIG_TOUCHSCREEN_FTS=y` (generic
   `focaltech_touch`) and `CONFIG_TOUCHSCREEN_GOODIX_GTX8=y`; stock overlay
   has `touch@0` compatible `focaltech,fts` plus `goodix-gtx8@5d` compatible
-  `goodix,gt9885`. Stock overlay also applies touch pinctrl states
+  `goodix,gt9885`. Stock overlay fragment@0 (target `i2c0`) applies touch
+  pinctrl states
   (`default,ts_int_active,ts_reset_active,ts_int_suspend,ts_reset_suspend,ts_i2c_mode,ts_eint_high`)
-  to `i2c0`; new `i2c0` defines only `pinctrl-names = "default"` (`i2c0_pins`).
-  GT9886 `goodix_ts_pinctrl_init()` looks up those states on the i2c adapter
-  parent and silently continues when they are missing; FT3418 uses
-  `reset-gpios`/IRQ directly. New overlay has `xiaomi-touch` node;
-  `xiaomi_touch.c` registers misc device `xiaomi-touch`, and vendor
-  touchfeature rc expects `/dev/xiaomi-touch` plus
-  `/sys/class/touch/tp_dev/fod_status`. Run `52271593685` `System.map` contains
-  `ft3418_probe`, `goodix_i2c_probe`, `goodix_ts_probe` and
-  `xiaomi_touch_probe`. Actual controller variant, pin-mux state handling
+  with state nodes in fragment@3 (target `pio`). Patch
+  `device-modules-0003-mt6785-touch-pinctrl.patch` (commit `ab4aa0e`) adds
+  the six state nodes under `pio` with stock pinmux/GPIO settings (GPIO1
+  `0x100`, GPIO2 `0x200`, GPIO51/52 `0x3301`/`0x3401`; stock `bias-pill-up`
+  typo corrected to `bias-pull-up`) and sets `pinctrl-names`/`pinctrl-1..6`
+  on `i2c0` while retaining `pinctrl-0 = <&i2c0_pins>`. Run `52278955055`
+  built `mt6785.dtb` (148,677 B) confirms all seven names, resolved state
+  phandles, pinmux values and flags; GT9886
+  `goodix_ts_pinctrl_init()` looks up those states on the i2c adapter
+  parent, and FT3418 uses `reset-gpios`/IRQ directly. New overlay has
+  `xiaomi-touch` node; `xiaomi_touch.c` registers misc device
+  `xiaomi-touch`, and vendor touchfeature rc expects `/dev/xiaomi-touch`
+  plus `/sys/class/touch/tp_dev/fod_status`. Run `52278955055` `System.map`
+  contains `ft3418_probe`, `goodix_i2c_probe`, `goodix_ts_probe` and
+  `xiaomi_touch_probe`. Actual controller variant, pin-mux/probe behavior
   and reset/IRQ/feature sysfs parity are `NEEDS_DEVICE_TEST`.
 - **Fingerprint:** new base has `spi0@1100a000/fpc_tee@0` compatible
   `fpc,fpc_spi`, `fpsensor_fp_eint` compatible `mediatek,fpsensor_fp_eint`
@@ -445,8 +461,9 @@ This is the largest newly confirmed incompatibility.
   `fpsensor_fpc_rst_low`/`fpsensor_fpc_rst_high` pinctrl states; built config
   has `CONFIG_FPC_FINGERPRINT=y`, `CONFIG_GOODIX_FINGERPRINT=y`,
   `CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`,
-  `CONFIG_DEVICE_MODULES_SPI_MT65XX=y`. Run `52271593685` artifacts confirm
-  built `System.map` symbols `fpc_sensor_init`, `mtk6765_probe`, `gf_init`,
+  `CONFIG_DEVICE_MODULES_SPI_MT65XX=y`. Run `52278955055` (and `52271593685`)
+  artifacts confirm built `System.map` symbols `fpc_sensor_init`,
+  `mtk6765_probe`, `gf_init`,
   `gf_probe`, `spi_fingerprint`, `fpc1022_fp_exist` and `goodix_fp_exist`;
   initcall order is FPC (`fpc_sensor_init`) then Goodix (`gf_init`), and the
   built `Image` contains `goodix_fp`/`Fingerprint: Goodix`/`fpc,fpc_spi`/
@@ -580,6 +597,9 @@ This is the largest newly confirmed incompatibility.
    stub, no static consumer), `gf_spi` (built-in coverage statically verified,
    runtime unverified), UFS feature, hardware variant and init/device-node
    expectations; require owner confirmation of actual hardware variants.
+   The touch pinctrl states are now restored in DT (`ab4aa0e`, verified in run
+   `52278955055` DTB), but runtime touch probe/pin-mux behavior still requires
+   device testing.
 6. Only after static compatibility and boot-layout validation, ask the owner
    for explicit approval for a device-side test with a verified restore path.
    Never claim “ready to flash” from compilation alone.
