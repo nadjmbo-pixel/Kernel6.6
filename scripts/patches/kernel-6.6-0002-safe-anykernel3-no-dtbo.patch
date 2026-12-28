@@ -1,0 +1,41 @@
+diff --git a/build.sh b/build.sh
+index 27d35c4..03af160 100755
+--- a/build.sh
++++ b/build.sh
+@@ -238,11 +238,35 @@ package() {
+ 	git -C "$AK3_DIR" archive HEAD 2>/dev/null | tar -x -C "$stage" ||
+ 		cp -a "$AK3_DIR"/. "$stage"
+ 	rm -rf "$stage/.git" "$stage/.gitignore" "$stage/README.md"
++	# NBKERNEL safety: never stage dtbo/vendor_dlkm/system_dlkm images.
++	# The installer may only replace the boot image (and optional ramdisk);
++	# DTBO/other partitions require explicit owner approval and a verified
++	# layout, so packaging must not carry or flash them implicitly.
++	rm -f "$stage/dtbo" "$stage/dtbo.img" \
++		"$stage/vendor_dlkm" "$stage/vendor_dlkm.img" \
++		"$stage/system_dlkm" "$stage/system_dlkm.img"
+ 	cp "$image" "$stage/$IMAGE"
+ 
++	# NBKERNEL safety: reject the unreviewed upstream tuna example template.
++	if grep -q 'device.name1=maguro\|BLOCK=/dev/block/platform/omap' "$stage/anykernel.sh"; then
++		die "AnyKernel3 template is still the upstream example; provide a reviewed rosemary template"
++	fi
++
++	# NBKERNEL safety: strip generic partition flash calls from upstream
++	# AnyKernel3 write_boot(); this installer must not write dtbo or dlkm
++	# partitions.  Fail closed if the expected upstream call is missing or
++	# any disallowed call remains.
++	grep -q '^[[:space:]]*flash_generic dtbo;$' "$stage/tools/ak3-core.sh" ||
++		die "unexpected AnyKernel3 write_boot; review the safe packaging patch"
++	sed -i '/^[[:space:]]*flash_generic \(dtbo\|vendor_dlkm\|system_dlkm\);$/d' \
++		"$stage/tools/ak3-core.sh"
++	if grep -qE 'flash_generic[[:space:]]+(dtbo|vendor_dlkm|system_dlkm)' \
++		"$stage/tools/ak3-core.sh" "$stage/anykernel.sh"; then
++		die "AnyKernel3 still contains disallowed generic partition flash calls"
++	fi
++
+ 	local dtb="$OUT/$MTK_DTSTREE/mediatek/mt6785.dtb"
+ 	[[ -f $dtb ]] && cp "$dtb" "$stage/dtb"
+-	[[ -f "$OUT/dtbo.img" ]] && cp "$OUT/dtbo.img" "$stage/dtbo.img"
+ 
+ 	sed -i "s|kernel.string=.*|kernel.string=$KERNEL_NAME|" "$stage/anykernel.sh"
+ 	if [[ -f "$stage/dtb" ]] && ! grep -q 'SPLITIMG/dtb' "$stage/anykernel.sh"; then

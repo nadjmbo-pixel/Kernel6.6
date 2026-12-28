@@ -472,8 +472,30 @@ def main() -> int:
             fail("patched device-modules heaps Makefile lacks mtk_ion_compat.o build rule")
         if "CONFIG_MTK_ION_COMPAT=y" not in kern_defconfig.read_text(encoding="utf-8", errors="replace"):
             fail("patched rosemary_66_defconfig lacks CONFIG_MTK_ION_COMPAT=y")
+        mt6785_dts = (
+            Path.cwd()
+            / "work/upstream/device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts"
+        )
+        dts_text = mt6785_dts.read_text(encoding="utf-8", errors="replace")
+        if 'compatible = "mediatek,MT6785", "mediatek,mt6785";' not in dts_text:
+            fail(
+                "patched mt6785.dts lacks both stock (mediatek,MT6785) and "
+                "6.6-driver (mediatek,mt6785) root compatible strings"
+            )
+        build_sh = Path.cwd() / "work/upstream/kernel-6.6/build.sh"
+        build_text = build_sh.read_text(encoding="utf-8", errors="replace")
+        for needle in (
+            "NBKERNEL safety: never stage dtbo/vendor_dlkm/system_dlkm images.",
+            "NBKERNEL safety: reject the unreviewed upstream tuna example template.",
+            "NBKERNEL safety: strip generic partition flash calls from upstream",
+        ):
+            if needle not in build_text:
+                fail(f"patched kernel build.sh lacks safety marker: {needle!r}")
+        if 'cp "$OUT/dtbo.img" "$stage/dtbo.img"' in build_text:
+            fail("patched kernel build.sh still copies dtbo.img into AnyKernel3")
         print(
-            "OK   patched ION compat source, Kconfig, Makefile and defconfig verified "
+            "OK   patched ION compat source, Kconfig, Makefile, defconfig, "
+            "mt6785.dts root compatible and safe AnyKernel3 packaging verified "
             f"({ion_driver.stat().st_size} bytes)"
         )
     else:
@@ -493,8 +515,18 @@ def main() -> int:
         f"mt6785.dtb: model={model!r} compatible={compat!r} "
         f"nodes={dtb_info['node_count']} props={dtb_info['prop_count']} symbols={len(base_symbols)}"
     )
-    if STOCK_BASE_COMPATIBLE not in compat:
-        warn(f"mt6785.dtb compatible lacks stock string {STOCK_BASE_COMPATIBLE!r}")
+    root_compatibles = [p.decode("utf-8", "replace") for p in prop_strings(dtb_root.props.get("compatible", b""))]
+    if "mediatek,mt6785" not in root_compatibles:
+        fail("mt6785.dtb root compatible lacks 'mediatek,mt6785' used by 6.6 ccci/mdp drivers")
+    if STOCK_BASE_COMPATIBLE not in root_compatibles:
+        fail(
+            "mt6785.dtb root compatible lacks stock string "
+            f"{STOCK_BASE_COMPATIBLE!r}; review/apply device-modules-0002 patch"
+        )
+    print(
+        f"OK   mt6785.dtb root compatible carries both stock {STOCK_BASE_COMPATIBLE!r} "
+        "and 6.6 driver 'mediatek,mt6785'"
+    )
 
     ov = overlay_info(dtbo_root, dtb_root, "rosemary.dtbo")
     print(
@@ -559,7 +591,21 @@ def main() -> int:
         warn(
             "MTK_ION_COMPAT limitations: secure INIT_ZERO (6.6 mtk_sec_heap has no zero path), "
             "ION_SYS_GET_PHYS, ION_MM_CONFIG_BUFFER/GET_IOVA and USE_PA cache sync return "
-            "explicit errors; legacy 2d_fr/prot-page/wfd-page heaps remain unbacked without DT/config support"
+            "explicit errors; legacy 2d_fr/prot-page/wfd-page heaps remain unbacked "
+            "(2D_FR hardcoded off in SSMR, PROT/WFD page SSMR sizes absent from DT)"
+        )
+        for cfg_line, desc in (
+            ("# CONFIG_MICROTRUST_TUI_DRIVER is not set", "TUI driver disabled"),
+            ("# CONFIG_MTK_CAM_SECURITY_SUPPORT is not set", "2D_FR camera security symbol disabled"),
+            ("# CONFIG_TRUSTONIC_TRUSTED_UI is not set", "Trustonic TUI disabled"),
+        ):
+            if cfg_line in config_lines:
+                print(f"NOTE {desc} ({cfg_line}); secure ION paths needing it remain NEEDS_DEVICE_TEST")
+    if "mtk_svp_page-uncached" in available_heaps:
+        warn(
+            "mtk_svp_page-uncached is registered from DT, but the base DTB has no 'ssheap' "
+            "platform node (only 'ssmr'), so ssheap_dev is never initialized and page-based "
+            "secure allocations fail in ssheap_alloc_non_contig; NEEDS_DEVICE_TEST"
         )
     if "CONFIG_MTK_CAM_SECURITY_SUPPORT=y" not in config_lines:
         warn(

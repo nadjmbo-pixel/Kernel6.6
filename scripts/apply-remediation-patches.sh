@@ -47,13 +47,27 @@ grep -q '^obj-$(CONFIG_MTK_ION_COMPAT) += mtk_ion_compat.o$' \
   "${DEV}/drivers/dma-buf/heaps/Makefile"
 grep -q '^CONFIG_MTK_ION_COMPAT=y$' \
   "${KERN}/arch/arm64/configs/rosemary_66_defconfig"
+grep -q '^[[:space:]]*compatible = "mediatek,MT6785", "mediatek,mt6785";$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dts"
+grep -q 'NBKERNEL safety: never stage dtbo/vendor_dlkm/system_dlkm images.' \
+  "${KERN}/build.sh"
+grep -q 'NBKERNEL safety: reject the unreviewed upstream tuna example template.' \
+  "${KERN}/build.sh"
+grep -q 'NBKERNEL safety: strip generic partition flash calls from upstream' \
+  "${KERN}/build.sh"
+if grep -q 'cp "$OUT/dtbo.img" "$stage/dtbo.img"' "${KERN}/build.sh"; then
+  echo "ERROR: kernel build.sh still stages dtbo.img into AnyKernel3" >&2
+  exit 1
+fi
 
 echo "==> Remediation patches verified:"
 printf '    %s\n' \
   "device-modules/drivers/dma-buf/heaps/mtk_ion_compat.c ($(wc -l < "${DEV}/drivers/dma-buf/heaps/mtk_ion_compat.c") lines)" \
   "device-modules/drivers/dma-buf/heaps/Kconfig" \
   "device-modules/drivers/dma-buf/heaps/Makefile" \
-  "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig"
+  "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)" \
+  "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig" \
+  "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected)"
 
 # Record applied patch hashes for cloud build provenance when a log directory
 # is available in the caller's working directory.
