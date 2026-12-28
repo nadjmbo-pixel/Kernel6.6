@@ -96,11 +96,12 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
 - `dtbo.img` is a DT table v0 with one 50,448-byte overlay at offset 64,
   identical to the overlay appended in the boot kernel; the file is 8 MiB
   padded (`8,388,608` bytes).
-- With the new `Image.gz` (19,532,319 B) and existing stock ramdisk/DT-table
-  reference: kernel offset 2,048; ramdisk offset 19,535,872; DT table offset
-  59,226,112; aligned end 59,396,096; **headroom 7,712,768 B (7.355 MiB)**
-  under 64 MiB. The new `Image.gz` exceeds the stock kernel section by
-  2,861,860 B, so a boot v2 repack and its DT-table layout are not verified.
+- With the latest `Image.gz` from run `52271593685` (19,559,175 B) and the
+  existing stock ramdisk/DT-table reference: kernel offset 2,048; ramdisk
+  offset 19,562,496; DT table offset 59,252,736; aligned end 59,422,720;
+  **headroom 7,686,144 B (7.330 MiB)** under 64 MiB. The new `Image.gz`
+  exceeds the stock kernel section (16,670,459 B) by 2,888,716 B, so a boot
+  v2 repack and its DT-table layout are not verified.
 - Linux 6.6 upstream `build.sh` produces `Image.gz`, `mt6785.dtb`, and a
   freshly packed `dtbo.img` from `mt6785.dts` + `rosemary.dtso`. The device
   `BoardConfig.mk` expects boot header v2, pagesize 2048, base
@@ -126,8 +127,9 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
 - Stock base FDT: 168,385 B, 865 nodes, 3,932 properties, 313
   `__symbols__` entries; root `model = "MT6785"`,
   `compatible = "mediatek,MT6785"` (uppercase), 588 root children.
-- 6.6 `mt6785.dtb` (run `52265116429` after `device-modules-0002` patch):
-  147,550 B, 627 nodes, 3,607 properties, 418 `__symbols__` entries; root
+- 6.6 `mt6785.dtb` (run `52271593685`; identical bytes to run `52265116429`
+  after `device-modules-0002` patch): 147,550 B, 627 nodes, 3,607 properties,
+  418 `__symbols__` entries; root
   `model = "MediaTek MT6785"`,
   `compatible = "mediatek,MT6785", "mediatek,mt6785"` (both strings, stock
   first), 95 root children. The root-compatible string mismatch is resolved
@@ -207,9 +209,20 @@ Full detail is in `reports/MODULE_ABI_REPORT.md`.
   still cannot bind to 6.6.
 - Built-in connectivity/FPSGO/ECCCI paths exist, but no device test shows
   their sysfs/ioctl/device-node contracts match HyperOS/MIUI vendor services.
-- **Concrete replacement gaps:** `mi_memory.ko` has no 6.6 source/config
-  replacement in the inspected trees and needs Xiaomi UFS symbol hooks;
-  `met.ko` has no enabled 6.6 driver. For `udc_lib.ko`, commit `6b35308`
+- **Concrete replacement gaps:** `mi_memory.ko` (loaded by
+  `init.mt6785.rc:1183`; GPL module `Interface for xiaomi memory` by Venco;
+  requires 4.19 symbol versions including `ufshcd_read_desc_mi`,
+  `ufs_read_desc_param` and `send_ufs_hba_data`) has no matching 6.6
+  source/config replacement. A targeted search for
+  `mi_memory`/`mi_memory_monitor` across the pinned `device-modules`,
+  `kernel-6.6` and `mediatek-modules` trees found only an unrelated nouveau
+  header false positive. This remains a P0 blocker and must not be stubbed.
+  `met.ko` is a minimal `MET_DEFAULT` stub (`description=MET_DEFAULT`,
+  `Hello MET default module`), is not loaded by any inspected init script,
+  and a whole extracted-ROM grep found zero references to `met.ko`/`met_drv`
+  outside the module itself. No 6.6 replacement is configured for `met.ko`;
+  no static consumer is identified (runtime consumer check remains
+  `NEEDS_DEVICE_TEST`). For `udc_lib.ko`, commit `6b35308`
   adds reviewed patches to build the real in-tree `mediatek-modules/udc`
   zlib library (`adler32.c`, `crc32.c`, `zutil.c`, `deflate.c`, `trees.c`,
   `udc_lib_main.c`) built-in when `CONFIG_MTK_ECCI_DRIVER=y` and preserve
@@ -228,10 +241,12 @@ Full detail is in `reports/MODULE_ABI_REPORT.md`.
   restored UFS feature parity; real integration and `mi_memory` hooks remain
   blockers.
 - `gf_spi.ko` is listed in `/vendor/lib/modules/modules.load` but absent from
-  the ROM directory. The 6.6 build now has built-in FPC and Goodix
-  fingerprint drivers (`CONFIG_FPC_FINGERPRINT=y`,
-  `CONFIG_GOODIX_FINGERPRINT=y`) and matching DT nodes, but the 4.19 `.ko`
-  gap and runtime HAL/device-node parity remain unresolved.
+  the ROM directory. The 6.6 build has built-in FPC and Goodix fingerprint
+  drivers (`CONFIG_FPC_FINGERPRINT=y`, `CONFIG_GOODIX_FINGERPRINT=y`,
+  `CONFIG_DEVICE_MODULES_SPI_MT65XX=y`) and matching DT nodes; run
+  `52271593685` artifacts confirm the built-in symbols/nodes statically
+  (see §6). The 4.19 `.ko` gap and runtime HAL/device-node parity remain
+  unresolved and `NEEDS_DEVICE_TEST`.
 
 #### 4.1 Vendor init / device-node expectations (static)
 
@@ -411,22 +426,44 @@ This is the largest newly confirmed incompatibility.
   Stock config instead has `CONFIG_TOUCHSCREEN_FTS=y` (generic
   `focaltech_touch`) and `CONFIG_TOUCHSCREEN_GOODIX_GTX8=y`; stock overlay
   has `touch@0` compatible `focaltech,fts` plus `goodix-gtx8@5d` compatible
-  `goodix,gt9885`. New overlay has `xiaomi-touch` node; `xiaomi_touch.c`
-  registers misc device `xiaomi-touch`, and vendor touchfeature rc expects
-  `/dev/xiaomi-touch` plus `/sys/class/touch/tp_dev/fod_status`. Actual
-  controller variant and reset/IRQ/feature sysfs parity are unverified.
+  `goodix,gt9885`. Stock overlay also applies touch pinctrl states
+  (`default,ts_int_active,ts_reset_active,ts_int_suspend,ts_reset_suspend,ts_i2c_mode,ts_eint_high`)
+  to `i2c0`; new `i2c0` defines only `pinctrl-names = "default"` (`i2c0_pins`).
+  GT9886 `goodix_ts_pinctrl_init()` looks up those states on the i2c adapter
+  parent and silently continues when they are missing; FT3418 uses
+  `reset-gpios`/IRQ directly. New overlay has `xiaomi-touch` node;
+  `xiaomi_touch.c` registers misc device `xiaomi-touch`, and vendor
+  touchfeature rc expects `/dev/xiaomi-touch` plus
+  `/sys/class/touch/tp_dev/fod_status`. Run `52271593685` `System.map` contains
+  `ft3418_probe`, `goodix_i2c_probe`, `goodix_ts_probe` and
+  `xiaomi_touch_probe`. Actual controller variant, pin-mux state handling
+  and reset/IRQ/feature sysfs parity are `NEEDS_DEVICE_TEST`.
 - **Fingerprint:** new base has `spi0@1100a000/fpc_tee@0` compatible
-  `fpc,fpc_spi`, `fpsensor_fp_eint` compatible
-  `mediatek,fpsensor_fp_eint`, and `fpsensor_finger` compatible
-  `mediatek,fingerprint`/`mediatek,goodix-fp`; built config has
-  `CONFIG_FPC_FINGERPRINT=y`, `CONFIG_GOODIX_FINGERPRINT=y`,
-  `CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`.
-  System.map contains `fpc_sensor_init`, `gf_init` and `goodix_*`; Goodix
-  creates `goodix_fp` misc device, and vendor HAL expects `/dev/goodix_fp`.
-  Stock base had `fpsensor_finger` compatible `mediatek,fingerprint`; stock
-  config already built FPC and Goodix drivers. Actual sensor variant
-  (FPC vs Goodix) and HAL/device-node/ioctl parity remain unverified, and
-  `gf_spi.ko` is still absent from ROM modules.
+  `fpc,fpc_spi`, `fpsensor_fp_eint` compatible `mediatek,fpsensor_fp_eint`
+  (`int-gpios`), and `fpsensor_finger` compatible
+  `mediatek,fingerprint`/`mediatek,goodix-fp` with `VFP-supply` and
+  `fpsensor_fpc_rst_low`/`fpsensor_fpc_rst_high` pinctrl states; built config
+  has `CONFIG_FPC_FINGERPRINT=y`, `CONFIG_GOODIX_FINGERPRINT=y`,
+  `CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`,
+  `CONFIG_DEVICE_MODULES_SPI_MT65XX=y`. Run `52271593685` artifacts confirm
+  built `System.map` symbols `fpc_sensor_init`, `mtk6765_probe`, `gf_init`,
+  `gf_probe`, `spi_fingerprint`, `fpc1022_fp_exist` and `goodix_fp_exist`;
+  initcall order is FPC (`fpc_sensor_init`) then Goodix (`gf_init`), and the
+  built `Image` contains `goodix_fp`/`Fingerprint: Goodix`/`fpc,fpc_spi`/
+  `mediatek,goodix-fp` markers. Source behavior: FPC binds `fpc,fpc_spi` on
+  `fpc_tee@0`, swaps `spidev->dev.of_node` to `mediatek,fingerprint` for
+  regulator/pinctrl, and sets `spi_fingerprint`/`fpc1022_fp_exist`; Goodix
+  matches `mediatek,goodix-fp` on `fpsensor_finger`, creates a cdev/class/
+  device named `goodix_fp` and `/proc/hwinfo`, and its `gf_init` returns early
+  if `fpc1022_fp_exist` is true. Both vendor HAL stacks are shipped in the ROM
+  (Goodix `libgf_hal.so` + `/dev/goodix_fp`, FPC HAL + `/dev/teei_fp`), and
+  init chmods `/dev/goodix_fp`. Stock base had the same `fpsensor_finger`
+  compatible pair and FPC/Goodix built-in drivers; stock overlay placed
+  `fpc_tee@0` under spi0 and used raw `#vfp-supply` plus pinctrl fragments,
+  while the new base uses `VFP-supply` and pinctrl states on both nodes.
+  Actual sensor variant (FPC vs Goodix), probe result, `/dev/goodix_fp`,
+  `/proc/hwinfo` and HAL ioctl parity remain `NEEDS_DEVICE_TEST`; `gf_spi.ko`
+  is still absent from ROM modules.
 - **NFC:** new base has `i2c@1100f000/st21nfc@8` compatible `st,st21nfc`;
   built config has `CONFIG_NFC_CHIP_SUPPORT=y`, `CONFIG_NFC_ST21NFC=y` and
   `# CONFIG_NFC is not set`; standalone `st21nfc` driver is built-in
@@ -505,9 +542,12 @@ This is the largest newly confirmed incompatibility.
 5. Userspace compatibility of 6.6 built-in connectivity/FPSGO/ECCCI,
    fingerprint, touch, NFC, UDC and PowerVR/display services with MIUI 14
    vendor init and HyperOS 4 system services.
-6. Memory reporting (`mi_memory`), MET, UDC (built-in source objects compiled,
-   linked and statically validated in run `52271593685`; runtime modem parity
-   still needs device test) and any other vendor-specific kernel interfaces.
+6. Memory reporting (`mi_memory`, loaded at `init.mt6785.rc:1183`, no 6.6
+   source replacement), UDC (built-in source objects compiled, linked and
+   statically validated in run `52271593685`; runtime modem parity still needs
+   device test), any runtime consumer of `met.ko` (static ROM grep found none;
+   module is a `MET_DEFAULT` stub), and any other vendor-specific kernel
+   interfaces.
 7. SELinux policy, verified-boot state, and whether DTBO overlay application
    works with the new base/overlay DTS.
 8. `product_a` contents (hashed, not extracted) and any HyperOS 4-specific
@@ -518,8 +558,8 @@ This is the largest newly confirmed incompatibility.
 1. Keep compilation cloud-only and keep the build as compile/static validation
    only; do not create a package, Release, or device action from this state.
 2. Finish ION/DMA-heap verification in separate reviewed steps: compile-check
-   the new compat layer (done in run `52265116429` for the source patch),
-   validate every explicit error path, and resolve or keep blocked the
+   the new compat layer (done in run `52265116429`; re-linked with UDC in run
+   `52271593685`), validate every explicit error path, and resolve or keep blocked the
    secure/page heaps (`mtk_2d_fr_region`, page-uncached heaps, `ssheap` DT
    backing, SSMR 2D_FR/TUI) before claiming coverage. Validate DT
    reserved-memory/SSMR mappings before adding any heap nodes; runtime
@@ -534,11 +574,12 @@ This is the largest newly confirmed incompatibility.
    writes and fails closed, but packaging stays disabled until a reviewed
    rosemary template and restore path exist; never use upstream AnyKernel3
    `write_boot` defaults.
-5. Finish cloud/device validation of the built-in UDC zlib integration and
-   preserve the real-module/no-stub rule; resolve or explicitly document
-   `mi_memory`, MET, `gf_spi`, UFS feature, hardware variant and
-   init/device-node expectations; require owner confirmation of actual
-   hardware variants.
+5. Finish cloud/device validation of the built-in UDC zlib and FPC/Goodix
+   fingerprint integrations and preserve the real-module/no-stub rule; resolve
+   or explicitly document `mi_memory` (P0 missing source), MET (`MET_DEFAULT`
+   stub, no static consumer), `gf_spi` (built-in coverage statically verified,
+   runtime unverified), UFS feature, hardware variant and init/device-node
+   expectations; require owner confirmation of actual hardware variants.
 6. Only after static compatibility and boot-layout validation, ask the owner
    for explicit approval for a device-side test with a verified restore path.
    Never claim “ready to flash” from compilation alone.

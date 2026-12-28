@@ -414,6 +414,19 @@ Run `52271593685` applied all 7 remediation patches (hashes in
   remain unverified (`NEEDS_DEVICE_TEST`).
 - DTBO layout warnings unchanged (total size 18,432 vs stock 50,512; entry
   size 15,985 vs 50,448; entry offset 2,048 vs 64; not padded to 8 MiB).
+- Fingerprint/touch artifact checks: `.config` has `CONFIG_FPC_FINGERPRINT=y`,
+  `CONFIG_GOODIX_FINGERPRINT=y`, `CONFIG_DEVICE_MODULES_SPI_MT65XX=y`,
+  `CONFIG_TOUCHSCREEN_FOCALTECH_FT3418=y`,
+  `CONFIG_TOUCHSCREEN_GOODIX_GT9886=y`,
+  `CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=y` and
+  `CONFIG_MTK_FINGERPRINT_SUPPORT=y`; `System.map` contains `fpc_sensor_init`,
+  `mtk6765_probe`, `gf_init`, `gf_probe`, `goodix_i2c_probe`,
+  `goodix_ts_probe`, `ft3418_probe`, `xiaomi_touch_probe`, `spi_fingerprint`,
+  `fpc1022_fp_exist` and `goodix_fp_exist`; built `mt6785.dtb` has
+  `fpc_tee@0` (`fpc,fpc_spi`), `fpsensor_fp_eint`, `fpsensor_finger`
+  (`mediatek,fingerprint`, `mediatek,goodix-fp`) with `VFP-supply` and
+  `fpsensor_fpc_rst_low/high`. Runtime probe/HAL behavior remains
+  `NEEDS_DEVICE_TEST`.
 - `Image`/`Image.gz`/`System.map` remain not bit-reproducible across runs due
   to ThinLTO; DTB/DTBO and `.config` identities match the previous run.
 
@@ -424,12 +437,15 @@ which validates the compile-only pipeline. It does **not** change the blocked
 compatibility verdict in `reports/COMPATIBILITY_REPORT.md`:
 
 - vendor modules are 4.19.191/modversions and cannot load into 6.6;
-- `mi_memory.ko`, `met.ko`, UFS feature parity and the absent `gf_spi.ko`
-  remain gaps; `udc_lib.ko` now has a real built-in source integration
+- `mi_memory.ko` (loaded at `init.mt6785.rc:1183`, no 6.6 source replacement)
+  and UFS feature parity remain gaps; `met.ko` is a `MET_DEFAULT` stub with
+  zero inspected-ROM consumer references (no static replacement needed);
+  `gf_spi.ko` is absent from ROM modules but built-in FPC/Goodix coverage is
+  statically verified in `52271593685` (runtime `NEEDS_DEVICE_TEST`);
+  `udc_lib.ko` now has a real built-in source integration
   (`6b35308` + `d4b776c` `-DZ_PREFIX`; built-in and link-verified in
   `52271593685`) rather than a stub, but modem/UDC runtime parity is
-  unverified; built-in FPC/Goodix/fingerprint/
-  touch/NFC/UFS paths exist but are unverified;
+  unverified; built-in touch/NFC/UFS paths exist but are unverified;
 - legacy ION now has a compiled-in `/dev/ion` compat driver over 6.6 MTK
   DMA-BUF heaps (verified linked in run `52271593685`; first compiled in
   `52265116429`), but runtime userspace ABI compatibility
