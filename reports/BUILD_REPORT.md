@@ -21,6 +21,33 @@ build artifacts.
     `99.91%` in the compile phase, total job wall time about `22` minutes.
   This is a compile/format result only. The ROM/vendor compatibility verdict
   remains **BLOCKED / NO-GO for flashing or packaging**.
+- **Remediation build status (branch `remediation/6.6-rosemary`):**
+  - run `52262438433` (commit `1019f74`) failed compilation with 12 clang
+    errors in the new ION compat driver (`no member named 'iova'`; the union
+    member is `get_iova`), fixed by `e01e2ee`;
+  - run `52265116429` (commit `4e512ff`) **compiled and linked successfully**
+    (`build-status.txt=0`, 13m47s, exit 0) with `CONFIG_MTK_ION_COMPAT=y`, the
+    `mtk_ion_compat` marker in `Image`, and `mt6785.dtb` root compatible
+    `"mediatek,MT6785", "mediatek,mt6785"`. Its static validation step exited
+    `1` only because of a verifier bug (line 518 called `.decode()` on an
+    already-decoded string); that bug was fixed in `6b35308` and re-tested
+    locally against the run's artifacts (9 compatibility warnings, exit 0
+    when the new UDC-marker check is excluded for the pre-UDC image);
+  - run `52268187431` (commit `6b35308`, 6-patch set adding built-in
+    `mediatek_modules/udc` zlib + verifier fix) **compiled all UDC zlib
+    objects cleanly** but failed at final link: `ld.lld: error: duplicate
+    symbol: crc32`, defined in both `sensorHub/nanohub/comms.o` and
+    `mediatek_modules/udc/crc32.o`. No other compile errors or link
+    conflicts were reported. Fixed by `d4b776c`
+    (`mediatek-modules-0002-udc-zprefix-symbols.patch`) adding `-DZ_PREFIX`
+    to the UDC Kbuild so all zlib symbols are prefixed;
+  - run `52271593685` (commit `d4b776c`, 7-patch set adding `-DZ_PREFIX` to
+    UDC zlib) **compiled, linked and validated successfully**: build
+    `build-status.txt=0` finished `2026-12-28T10:16:52Z` (`12m33s`, exit 0),
+    validation `validation-status.txt=0` with 9 compatibility warnings, all
+    six `mediatek_modules/udc` objects compiled and `mediatek_modules/udc/
+    built-in.a` created, both `mtk_ion_compat` and UDC zlib built-in markers
+    present in `Image`.
 - **Device status:** no device was contacted; nothing was flashed, booted, or
   written to any partition. Bootability and ROM compatibility are **not**
   proven by compilation.
@@ -34,6 +61,10 @@ build artifacts.
 | `52163436220` | `4850ae99a8fc` | cancelled | Job `161309520323` started `20:19:52Z`; cancelled at `20:32:27Z` when the improved workflow was pushed with `cancel-in-progress: true`. Its always-steps ran and published a partial `ci-results` snapshot (build header/log only, no `build-status.txt`), confirming `ci-results` publishing works and recording the observed runner/toolchain. |
 | `52167426421` | `9f5c1a0902ab` | **success** (cold ccache) | Job `161314452332` started `2026-12-27T20:32:37Z`; kernel build started `20:35:11Z` and finished `21:33:05Z` (`57m42s`, job wall time `1h00m46s`), exit `0`. `ci-results` updated at `21:33:39Z` (`ddc8e0d0d190`). No compiler/linker errors; `Image`, `Image.gz`, `System.map`, `.config`, `mt6785.dtb`, `rosemary.dtbo`, `dtbo.img` and other DTBs/DTBOs published. Post-job ccache save recorded a `148,742,233`-byte cache (`ccache-Linux-52167426421`). |
 | `52175465525` | `760db27726a6` | **success** (warm ccache + validation) | Job `161340319874` started `2026-12-27T21:39:33Z`; upstream clone finished `21:42:07Z`, cache restored `21:42:10Z`, kernel build `21:42:10Z`–`22:01:30Z` (`19m11s`), exit `0`, `validation-status.txt` = `0`. `ci-results` commit `7063d0e0f5b3` at `22:01:39Z` includes `validation.txt`, `validation-status.txt` and refreshed artifacts. ccache: 4212/4216 cacheable hits (`99.91%`), only 4 misses; job wall time about 22 minutes. |
+| `52262438433` | `1019f744185e` | **failure** (ION compile) | Job started `2026-12-28T09:05:00Z`; 2-patch remediation set applied (`device-modules-0001` old revision + `kernel-6.6-0001`). Build finished `09:19:12Z`, exit 1. Exactly 12 clang errors in `device-modules/drivers/dma-buf/heaps/mtk_ion_compat.c` lines 1524-1529 and 1607-1612: `no member named 'iova' in 'union ion_mm_union_native'/'union ion_mm_union_compat'` (union member is `get_iova`). No other compile errors. `build-status.txt=1`, `validation-status.txt=0` (validation skipped with message). Fixed by `e01e2ee`. |
+| `52265116429` | `4e512ffbc233` | **compile success, validation script error** | Build started `2026-12-28T09:24:10Z`; 4-patch remediation set applied (ION compat driver + `mt6785.dts` stock compatible + AnyKernel3 guard + defconfig). Kernel build finished `09:38:03Z` in `13m47s`, exit 0, `build-status.txt=0`. `Image`, `Image.gz`, `System.map`, `.config`, DTBs/DTBOs and `dtbo.img` produced; `mtk_ion_compat` marker present in `Image`; `mt6785.dtb` root compatible `"mediatek,MT6785", "mediatek,mt6785"`. `validation-status.txt=1` because `scripts/verify-artifacts.py` line 518 threw `AttributeError: 'str' object has no attribute 'decode'` on root compatible parsing. ccache 4212/4217 hits (99.88%), 5 misses. Verifier fixed in `6b35308`; local re-run against these artifacts with the new UDC-marker check skipped (pre-UDC image) yielded exit 0 and 9 warnings. |
+| `52268187431` | `6b3530802df4` | **failure (UDC link duplicate `crc32`)** | Build started `2026-12-28T09:42:54Z`; 6-patch set applied (adds built-in `mediatek_modules/udc` zlib + verifier fix; `mediatek-modules-0001` + `kernel-6.6-0003`). `adler32.o`, `crc32.o`, `zutil.o`, `deflate.o`, `trees.o`, `udc_lib_main.o` compiled with no errors or warnings, and ECCCI `udc/udc.o`/`port_udc.o` compiled. Build finished `09:52:18Z` exit 1 at final `LD vmlinux.o`: `duplicate symbol: crc32` between `kernel_device_modules-6.6/drivers/misc/mediatek/sensor/1.0/sensorHub/nanohub/comms.o` and `mediatek_modules/udc/crc32.o`. `build-status.txt=1`, `validation-status.txt=0` (skipped). ccache 4193/4201 hits (99.81%), 8 misses. Fixed by `d4b776c` adding `-DZ_PREFIX`. |
+| `52271593685` | `d4b776c43821` | **success (compile + link + validation)** | Build started `2026-12-28T10:04:11Z`; 7-patch remediation set applied (all 7 patches verified, hashes in `remediation-patches.sha256`). Kernel build finished `10:16:52Z` in `12m33s`, exit 0, `build-status.txt=0`; `validation-status.txt=0`, `STATIC VALIDATION PASSED (format/config only; boot compatibility NOT proven)` with 9 compatibility warnings. All UDC zlib objects (`adler32.o`, `crc32.o`, `zutil.o`, `deflate.o`, `trees.o`, `udc_lib_main.o`) compiled and `mediatek_modules/udc/built-in.a` created; `Image` contains both `mtk_ion_compat` and MTK UDC zlib built-in markers; `.config` has `CONFIG_MTK_ION_COMPAT=y`; `mt6785.dtb` root compatible `"mediatek,MT6785", "mediatek,mt6785"`; 0 `.ko` files. ccache 4213/4223 hits (99.76%), 10 misses. Artifact hashes in §5.6. |
 
 ### Build-time changes made after the 70-minute runner termination
 
@@ -283,18 +314,108 @@ compatibility NOT proven)`).
 
 The extended verifier was re-tested locally against the exported run
 `52175465525` artifacts in an `out/`-style layout; it exited 0 with 9
-compatibility warnings (cloud workflow run pending the next push):
+compatibility warnings. After remediation patches, the verifier also checks
+`CONFIG_MTK_ION_COMPAT=y`, the `mtk_ion_compat` marker in `Image`, the
+`mt6785.dts`/DTB dual root compatible (`"mediatek,MT6785", "mediatek,mt6785"`),
+safe AnyKernel3 `build.sh` markers, and the built-in MTK UDC (`udc_lib`)
+rules plus `udc lib init` marker in `Image`.
 
-- `mt6785.dtb` lacks `mediatek,MT6785`;
+For run `52265116429` (`4e512ff`), the in-workflow static verifier aborted at
+line 518 (`prop_strings` already returned `str`, but the code called
+`.decode()`); this was a verifier-only bug, not a compile/artifact failure.
+Commit `6b35308` fixed it. Local re-run of the fixed verifier against the
+exported `52265116429` artifacts (pre-UDC image, with only the new UDC marker
+check disabled) exited 0 with 9 compatibility warnings:
+
 - 18 stock overlay target labels absent from new base;
 - missing secure DMA heaps `mtk_2d_fr_region` (+aligned),
   `mtk_prot_page-uncached`, `mtk_wfd_page-uncached`;
-- legacy ION absent from 6.6 config while vendor/system libs reference it;
+- ION compat limitations: secure INIT_ZERO, SYS_GET_PHYS, MM config/IOVA and
+  USE_PA cache sync explicit errors; 2D_FR/prot-page/wfd-page heaps unbacked;
+- `mtk_svp_page-uncached` registered from DT but no `ssheap` platform node, so
+  page-based secure allocations fail;
 - `CONFIG_MTK_CAM_SECURITY_SUPPORT` unset (2D_FR SSMR enable off);
+- TUI driver disabled (secure TUI needs device test);
 - `dtbo.img` total size / entry size / entry offset differ from stock;
-- new `Image.gz` exceeds stock kernel section (7,712,768 B boot-partition
+- new `Image.gz` exceeds stock kernel section (7,708,672 B boot-partition
   headroom remains with stock ramdisk/DT table; repack unverified);
 - zero built `.ko` files.
+
+The root-compatible warning is gone in the `52265116429` artifacts. The
+post-UDC cloud run `52268187431` (`6b35308`) failed at final link
+(duplicate `crc32` with nanohub `comms.o`); `d4b776c` added `-DZ_PREFIX` to the
+UDC Kbuild, and run `52271593685` (`d4b776c`) then completed compile, link and
+static validation successfully with the same 9 compatibility warnings and both
+ION and UDC built-in markers in `Image`.
+
+### 5.5 Remediation artifact snapshot (run `52265116429`, commit `4e512ff`)
+
+Run `52265116429` applied the 4-patch remediation set (ION compat driver and
+defconfig enablement, stock `mt6785` root compatible, safe AnyKernel3 guard;
+hashes recorded in `remediation-patches.sha256`) and compiled/linked
+successfully (`build-status.txt=0`, build `13m47s`, ccache 4212/4217 hits
+`99.88%`). Published artifacts:
+
+| Artifact | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `Image` | 49,388,032 | `a98044b34d21e9819278e03d30e56b6636f0e535b45352d057773c3770d0b242` |
+| `Image.gz` | 19,537,797 | `644ba50833233176f4b94e742f559b10d5a3742f8b52b9edfb685aa4852726fe` |
+| `System.map` | 7,375,995 | `41f0aae3bc0bd08097da5edeb35fd693845c5aa8dc973c0301983d6d99368a26` |
+| `.config` | 247,406 | `7e6fdafc8437d79e5f8f14d57279ec9e58eb87bbf4fa87ff704e92eb54c909bb` |
+| `mt6785.dtb` | 147,550 | `af4f932514d9a259fe9bd20eaa37586c56282dd75b49148cea5ecf1521580e49` |
+| `rosemary.dtbo` | 15,985 | `d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff` |
+| `dtbo.img` | 18,432 | `b9ef9c3d086db823032aed700955a37c1bd2c6dbbd268c3dafb718427870f3b0` |
+
+- `Image` contains the `mtk_ion_compat` marker; `.config` contains
+  `CONFIG_MTK_ION_COMPAT=y`, `CONFIG_COMPAT=y`,
+  `CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y`.
+- `mt6785.dtb` root compatible is `"mediatek,MT6785", "mediatek,mt6785"`
+  (both strings; stock first).
+- `Image.gz` is 19,537,797 bytes; boot v2 arithmetic with the stock
+  ramdisk/DT-table reference leaves 7,708,672 B headroom under 64 MiB, but
+  repacking/bootloader acceptance is unverified.
+- Validation script exited 1 due only to the `prop_strings` `.decode()` bug
+  fixed in `6b35308`.
+
+Cloud run `52268187431` (`6b35308`, built-in MTK UDC zlib rules/marker and
+verifier fix) compiled the UDC zlib objects cleanly but failed at final link
+with duplicate `crc32` (nanohub `comms.o` vs `mediatek_modules/udc/crc32.o`).
+Commit `d4b776c` added `mediatek-modules-0002-udc-zprefix-symbols.patch`
+(`-DZ_PREFIX` in `udc/Kbuild`, SHA-256
+`0850baf4ec86554c1c4ad8aac36d191a1607c4d0bd13b2d89b862928d314635e`). Cloud run
+`52271593685` (`d4b776c`) then passed compile, link and validation
+(`build-status.txt=0`, `validation-status.txt=0`), linking the UDC zlib objects
+into `built-in.a` and embedding both the `mtk_ion_compat` and MTK UDC zlib
+built-in markers in `Image`.
+
+### 5.6 Remediation artifact snapshot (run `52271593685`, commit `d4b776c`)
+
+Run `52271593685` applied all 7 remediation patches (hashes in
+`remediation-patches.sha256`) and completed compile/link/validation:
+
+| Artifact | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `Image` | 49,453,568 | `83ccd855c3f2f2dea61ae437a641e8a8b0a68298b9b96bf778b1f61c6067a19c` |
+| `Image.gz` | 19,559,175 | `accab63d4f419615909d04af9eddf24f6d3218c1f08aaf1f2c61ba27744a037e` |
+| `System.map` | 7,378,798 | `45e39edb575a7abe9d9c3eb9d50ff3d9c7b7d8338e641b0ebf0767ec97439985` |
+| `.config` | 247,406 | `7e6fdafc8437d79e5f8f14d57279ec9e58eb87bbf4fa87ff704e92eb54c909bb` |
+| `mt6785.dtb` | 147,550 | `af4f932514d9a259fe9bd20eaa37586c56282dd75b49148cea5ecf1521580e49` |
+| `rosemary.dtbo` | 15,985 | `d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff` |
+| `dtbo.img` | 18,432 | `b9ef9c3d086db823032aed700955a37c1bd2c6dbbd268c3dafb718427870f3b0` |
+
+- Validation: 9 compatibility warnings; `validation-status.txt=0`; zero built
+  `.ko` files; `CONFIG_MTK_ION_COMPAT=y`; `Image` has both `mtk_ion_compat` and
+  MTK UDC zlib built-in markers; `mt6785.dtb` root compatible remains
+  `"mediatek,MT6785", "mediatek,mt6785"`.
+- Boot-fit arithmetic: `Image.gz` 19,559,175 bytes exceeds the stock kernel
+  section by 2,888,716 bytes; with the stock ramdisk/DT-table reference,
+  aligned end 59,422,720 bytes leaves 7,686,144 bytes (7.330 MiB) headroom
+  under 64 MiB. Repacking/bootloader acceptance and all device runtime behavior
+  remain unverified (`NEEDS_DEVICE_TEST`).
+- DTBO layout warnings unchanged (total size 18,432 vs stock 50,512; entry
+  size 15,985 vs 50,448; entry offset 2,048 vs 64; not padded to 8 MiB).
+- `Image`/`Image.gz`/`System.map` remain not bit-reproducible across runs due
+  to ThinLTO; DTB/DTBO and `.config` identities match the previous run.
 
 ## 6. Interpretation boundary
 
@@ -303,17 +424,27 @@ which validates the compile-only pipeline. It does **not** change the blocked
 compatibility verdict in `reports/COMPATIBILITY_REPORT.md`:
 
 - vendor modules are 4.19.191/modversions and cannot load into 6.6;
-- `mi_memory.ko`, `met.ko`, `udc_lib.ko` parity and the absent `gf_spi.ko`
-  remain gaps (built-in FPC/Goodix/fingerprint/touch/NFC/UFS paths exist but
-  are unverified);
-- legacy ION `/dev/ion` is absent in 6.6 while vendor/system libraries depend
-  on it; system `libdmabufheap` ION helpers are stubs and required secure
-  DMA-heap nodes are missing;
-- stock DTB/DTBO content and layout differ from the 6.6 outputs (18 stock
-  overlay fixup labels missing, 13 stock overlay compatibles absent from new
-  overlay/base, generated DTBO table layout/unpadded file);
+- `mi_memory.ko`, `met.ko`, UFS feature parity and the absent `gf_spi.ko`
+  remain gaps; `udc_lib.ko` now has a real built-in source integration
+  (`6b35308` + `d4b776c` `-DZ_PREFIX`; built-in and link-verified in
+  `52271593685`) rather than a stub, but modem/UDC runtime parity is
+  unverified; built-in FPC/Goodix/fingerprint/
+  touch/NFC/UFS paths exist but are unverified;
+- legacy ION now has a compiled-in `/dev/ion` compat driver over 6.6 MTK
+  DMA-BUF heaps (verified linked in run `52271593685`; first compiled in
+  `52265116429`), but runtime userspace ABI compatibility
+  is unverified (`NEEDS_DEVICE_TEST`); secure INIT_ZERO/custom commands are
+  unsupported by design, `mtk_2d_fr_region`(+aligned) and page-uncached heaps
+  are unbacked (`ssheap` device absent, 2D_FR hardcoded off, TUI disabled),
+  and system `libdmabufheap` ION helpers are stubs;
+- stock DTB/DTBO content and layout still differ from the 6.6 outputs (root
+  compatible now includes `mediatek,MT6785`, but 18 stock overlay fixup labels
+  are missing, 13 stock overlay compatibles are absent from new overlay/base,
+  and generated DTBO table layout/unpadded file differs);
 - the supplied boot image is already custom/TWRP + 4.19.325 and no verified
-  untouched stock restore image exists;
+  untouched stock restore image exists; `build.sh` AnyKernel3 packaging is
+  hardened to strip dtbo/dlkm writes and fails closed on the upstream example
+  template, but no rosemary template exists and packaging remains disabled;
 - no device boot or compatibility test has been performed.
 
 Accordingly, no `NBKERNEL-rosemary-6.6.zip` package, AnyKernel3 packaging,

@@ -8,10 +8,41 @@ compile pipeline are identifiable and a compile-only cloud build succeeds
 is not established. No `NBKERNEL-rosemary-6.6.zip` boot package should be
 produced, and no device-side action should be taken.
 
-Compilation result does not equal bootability. Static analysis now shows
+Compilation result does not equal bootability. Static analysis shows
 concrete blockers in legacy ION/DMA-heap coverage, DMA-heap DT registration,
 DTB/DTBO structure, vendor modules, and unverified hardware/HAL variants.
 Real-device testing and a verified restore path are prerequisites for any GO.
+
+### Remediation progress (branch `remediation/6.6-rosemary`, 2026-12-28)
+
+Source-level fixes are now applied through reviewed project patches in the
+cloud runner (not by editing upstream checkouts):
+
+- `1019f74` + `e01e2ee`: new `CONFIG_MTK_ION_COMPAT` legacy `/dev/ion`
+  compatibility driver over the real 6.6 MTK DMA-BUF heaps. Cloud run
+  `52265116429` (commit `4e512ff`) compiled it successfully and linked its
+  marker into `Image`; runtime ABI compatibility is **NEEDS_DEVICE_TEST**.
+  Secure/page-heap gaps remain (see §5).
+- `4e512ff`: `mt6785.dts` root compatible is now
+  `"mediatek,MT6785", "mediatek,mt6785"` (stock first, lowercase retained for
+  6.6 drivers); cloud run `52265116429` produced `mt6785.dtb` with both.
+- `4e512ff`: `build.sh` is hardened so AnyKernel3 staging strips
+  `dtbo`/`vendor_dlkm`/`system_dlkm`, rejects the unreviewed example template,
+  strips generic dtbo/dlkm flash calls, and fails closed on disallowed writes.
+  Packaging remains disabled; no rosemary template exists yet.
+- `6b35308`: real in-tree `mediatek_modules/udc` zlib library is now wired
+  built-in when `CONFIG_MTK_ECCI_DRIVER=y` (preserving `obj-m` for external
+  builds). Cloud run `52268187431` compiled all six UDC zlib objects cleanly
+  but failed final link with duplicate `crc32` against nanohub
+  `sensorHub/nanohub/comms.o`; `d4b776c` adds `-DZ_PREFIX` to the UDC Kbuild
+  (`mediatek-modules-0002-udc-zprefix-symbols.patch`), and cloud run
+  `52271593685` (`d4b776c`) then passed compile, link and static validation
+  (`build-status.txt=0`, `validation-status.txt=0`) with the UDC built-in
+  marker present in `Image`. Modem UDC runtime parity remains
+  **NEEDS_DEVICE_TEST**.
+
+The verdict remains **BLOCKED / NO-GO**; none of these changes has been
+device-tested, and the remaining P0 gaps below are unresolved.
 
 ## Evidence
 
@@ -79,8 +110,12 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
   and injects it before `write_boot`; upstream AnyKernel3 `write_boot` also
   automatically calls `flash_generic dtbo`, and `build.sh` copies `dtbo.img`
   into the zip. Packaging with upstream defaults would replace the `dtbo`
-  partition and conflicts with project rules; it must be customized or
-  explicitly approved before use.
+  partition and conflicts with project rules. The project now patches
+  `build.sh` in the cloud (`kernel-6.6-0002-safe-anykernel3-no-dtbo.patch`) to
+  strip staged `dtbo`/`vendor_dlkm`/`system_dlkm` files and generic flash
+  calls, reject the unreviewed upstream example template, and fail closed if
+  any disallowed flash call remains. Packaging is still disabled (`-k`), no
+  rosemary-specific template exists, and this does not authorize packaging.
 - The generated `dtbo.img` is a valid DTBO v0 table but has
   `total_size=18,432`, entry size `15,985` at offset `2,048`; it is not
   padded to the 8 MiB `BOARD_DTBOIMG_PARTITION_SIZE`. Bootloader acceptance
@@ -91,10 +126,12 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
 - Stock base FDT: 168,385 B, 865 nodes, 3,932 properties, 313
   `__symbols__` entries; root `model = "MT6785"`,
   `compatible = "mediatek,MT6785"` (uppercase), 588 root children.
-- 6.6 `mt6785.dtb`: 147,534 B, 627 nodes, 3,607 properties, 418
-  `__symbols__` entries; root `model = "MediaTek MT6785"`,
-  `compatible = "mediatek,mt6785"` (lowercase), 95 root children. The
-  uppercase-compatible mismatch remains a compatibility warning.
+- 6.6 `mt6785.dtb` (run `52265116429` after `device-modules-0002` patch):
+  147,550 B, 627 nodes, 3,607 properties, 418 `__symbols__` entries; root
+  `model = "MediaTek MT6785"`,
+  `compatible = "mediatek,MT6785", "mediatek,mt6785"` (both strings, stock
+  first), 95 root children. The root-compatible string mismatch is resolved
+  at source/static level; bootloader acceptance is still unverified.
 - Source sizes: `mt6785.dts` 209 B + `mt6785.dtsi` 148,572 B;
   `rosemary.dtso` 14,461 B. Compilation of these files is not proof that
   regulators, power domains, IOMMU, storage, display, camera, modem, charging
@@ -172,8 +209,24 @@ Full detail is in `reports/MODULE_ABI_REPORT.md`.
   their sysfs/ioctl/device-node contracts match HyperOS/MIUI vendor services.
 - **Concrete replacement gaps:** `mi_memory.ko` has no 6.6 source/config
   replacement in the inspected trees and needs Xiaomi UFS symbol hooks;
-  `met.ko` has no enabled 6.6 driver; `udc_lib.ko` parity with built-in ECCCI
-  UDC is unproven.
+  `met.ko` has no enabled 6.6 driver. For `udc_lib.ko`, commit `6b35308`
+  adds reviewed patches to build the real in-tree `mediatek-modules/udc`
+  zlib library (`adler32.c`, `crc32.c`, `zutil.c`, `deflate.c`, `trees.c`,
+  `udc_lib_main.c`) built-in when `CONFIG_MTK_ECCI_DRIVER=y` and preserve
+  external `obj-m` builds, using the real `register_udc_functions` callback
+  path (no stub). Run `52268187431` compiled the UDC objects cleanly but hit
+  duplicate `crc32` at final link; `d4b776c` adds `-DZ_PREFIX`, and run
+  `52271593685` passed compile, link and validation with the UDC built-in
+  marker in `Image`. Modem UDC runtime parity remains
+  **NEEDS_DEVICE_TEST**.
+- **UFS vendor feature dead-code finding:** enabling
+  `CONFIG_UFSFEATURE`/`UFSSHPB`/`UFSTW`/`UFSHID`/`UFSRINGBUF` currently
+  compiles unreferenced feature objects: no non-vendor source calls
+  `ufsf_*`/feature hooks, `ufs-mediatek.c`/`ufs-mediatek.h`/sysfs have no
+  hooks, and `ufs-mediatek-btag.c` checks `CONFIG_SCSI_UFS_HPB` (a different
+  symbol with no HPB header in the tree). Enabling those symbols is not
+  restored UFS feature parity; real integration and `mi_memory` hooks remain
+  blockers.
 - `gf_spi.ko` is listed in `/vendor/lib/modules/modules.load` but absent from
   the ROM directory. The 6.6 build now has built-in FPC and Goodix
   fingerprint drivers (`CONFIG_FPC_FINGERPRINT=y`,
@@ -224,10 +277,28 @@ This is the largest newly confirmed incompatibility.
   has upstream `system_heap`/`cma_heap`, not an ION char-driver backend.
   Names such as `mtk_drm_gem_ion_*`, `ISP_ion_*` in `System.map` are
   internal/compatibility function names, not proof of a `/dev/ion` device.
-- No 6.6-compatible ION shim/port was found in the pinned trees. Upstream
-  Linux removed legacy ION; porting MTK's 4.19 ION heap/secure-heap/SSMR code
-  would require source not present in these checkouts plus substantial
-  dma-buf/6.6 API and reserved-memory work. This has not been attempted.
+- No legacy ION driver existed in the pinned upstream trees. The project has
+  now added a reviewed compatibility driver
+  (`device-modules/drivers/dma-buf/heaps/mtk_ion_compat.c`, 2,085 lines via
+  `device-modules-0001-mtk-ion-compat.patch`, enabled by
+  `CONFIG_MTK_ION_COMPAT=y`) that registers a real `/dev/ion` misc device
+  (`name = "ion"`, mode `0666`) on top of the real 6.6 registered MTK
+  DMA-BUF heaps. It implements legacy ION ABI v2 native/compat ioctls,
+  per-client handle/ref semantics, heap mapping (system→`system`/
+  `system-uncached`; multimedia/camera→`mtk_mm`/`mtk_mm-uncached`; secure
+  heaps→region/aligned heaps), allocation via `dma_heap_buffer_alloc`/
+  `dma_buf_fd`, cache sync via real dma-buf vmap + dcache operations, and
+  explicit errors for unsupported operations. It never silently maps secure
+  allocations to ordinary heaps.
+- **Implemented limitations / remaining ION blockers:** secure
+  `ION_FLAG_MM_HEAP_INIT_ZERO` returns `-EOPNOTSUPP` (6.6 `mtk_sec_heap` has
+  no zero/clean path); `ION_SYS_GET_PHYS`, `ION_MM_CONFIG_BUFFER(_EXT)`,
+  `ION_MM_GET_IOVA(_EXT)` and `USE_PA` cache sync return explicit errors;
+  legacy heap 17 (`mtk_2d_fr_region`) is unbacked and fails `-ENODEV`;
+  page-heaps have no `ssheap` backing (see below); `CONFIG_MTK_CAM_SECURITY_SUPPORT`
+  is unset/undefined and `SSMR_FEAT_2D_FR` is hardcoded off; TUI driver is
+  disabled. Cloud compile success (run `52265116429`) proves compilation/link
+  only; userspace ABI compatibility remains **NEEDS_DEVICE_TEST**.
 
 #### Vendor/system userspace dependency on `/dev/ion`
 
@@ -275,6 +346,15 @@ This is the largest newly confirmed incompatibility.
   `mtk_prot_region-aligned`, `mtk_svp_region` + `mtk_svp_region-aligned`,
   `mtk_wfd_region` + `mtk_wfd_region-aligned`, `mtk_tui_region` +
   `mtk_tui_region-aligned`, and `mtk_svp_page-uncached`.
+- **Page-heap `ssheap` finding:** the 6.6 secure page-heap path requires an
+  `ssheap` platform device (`dev_name` starting `"ssheap"`, compatible
+  `mediatek,trusted_mem`/`mediatek,trusted_mem_ssheap`, memory-region);
+  `ssheap_set_cma_region()` issues `HYP_PMM_SET_CMA_REGION` SMC. No `ssheap`
+  node exists in `mt6785.dtsi` or any pinned 6.6 MTK DTS, so `ssheap_dev`
+  stays NULL and `ssheap_alloc_non_contig()` returns NULL. Per review, the
+  project does **not** add `mtk_prot_page-uncached`/`mtk_wfd_page-uncached`
+  nodes or `prot-page-based-size`/`wfd-page-based-size` properties until a
+  viable backing exists.
 - **Missing from DT/config but referenced by kernel drivers and/or vendor
   gralloc:** `mtk_2d_fr_region`, `mtk_2d_fr_region-aligned`,
   `mtk_prot_page-uncached`, `mtk_wfd_page-uncached`. In-tree references
@@ -363,7 +443,12 @@ This is the largest newly confirmed incompatibility.
   Stock config has `CONFIG_SCSI_UFS_MEDIATEK=y`, `CONFIG_PHY_MTK_UFS=y`,
   `CONFIG_SCSI_UFS_FEATURE=y`, `CONFIG_SCSI_UFS_HPB=y`,
   `CONFIG_SCSI_UFS_TW=y`, `CONFIG_SCSI_UFS_CRYPTO=y`; the 6.6 built config
-  does not contain the FEATURE/HPB/TW symbols. System.map contains
+  does not contain the FEATURE/HPB/TW symbols. More importantly, the 6.6
+  vendor UFS feature objects are currently unreferenced/dead: no non-vendor
+  source calls the feature hooks, `ufs-mediatek.c`/`ufs-mediatek.h`/sysfs
+  have no hooks, and `ufs-mediatek-btag.c` checks `CONFIG_SCSI_UFS_HPB` (a
+  different symbol with no HPB header in the tree), so enabling those
+  config symbols would not restore parity. System.map contains
   `ufs_mtk_*`/UFS trace symbols; `mi_memory.ko` Xiaomi UFS hooks are absent.
   UFS probe is boot-critical and untested.
 - **Other gaps/risks:** the 13 stock overlay compatibles absent from both new
@@ -406,19 +491,23 @@ This is the largest newly confirmed incompatibility.
 2. Whether the 6.6 `Image.gz` can be packed into boot v2 with the stock DT
    table + DTBO overlay layout and accepted by the bootloader, including
    whether the unpadded DTBO layout is accepted.
-3. How to provide legacy `/dev/ion` semantics or prove DMA-heap fallback for
-   gralloc, camera, codec, GPU/Mali, DRM and APU; how to register
-   `mtk_2d_fr_region`(+aligned), `mtk_prot_page-uncached`,
-   `mtk_wfd_page-uncached`; whether SSMR 2D_FR/TUI need enabling and how.
+3. Whether the compiled-in legacy `/dev/ion` compat driver works with vendor
+   gralloc, camera, codec, GPU/Mali, DRM, APU and system `libdmabufheap` at
+   runtime (`NEEDS_DEVICE_TEST`); how to back `mtk_2d_fr_region`(+aligned),
+   `mtk_prot_page-uncached`, `mtk_wfd_page-uncached` without a viable
+   `ssheap` DT/platform device; whether SSMR 2D_FR/TUI can/should be enabled
+   and how. The `ssheap` node is absent, 2D_FR is hardcoded off, and TUI is
+   disabled.
 4. Whether the owner's actual hardware is the `focaltech,ft3418` or FTS touch
    variant, FPC or Goodix fingerprint sensor, ST21NFC hardware, and which
    panel variant (`k7_38_0c_0a` vs `k7_44_*` vs stock DT name); plus UFS
-   feature/HPB/TW parity.
+   feature/HPB/TW parity (currently unreferenced vendor code, not integrated).
 5. Userspace compatibility of 6.6 built-in connectivity/FPSGO/ECCCI,
    fingerprint, touch, NFC, UDC and PowerVR/display services with MIUI 14
    vendor init and HyperOS 4 system services.
-6. Memory reporting (`mi_memory`), MET, UDC and any other vendor-specific
-   kernel interfaces.
+6. Memory reporting (`mi_memory`), MET, UDC (built-in source objects compiled,
+   linked and statically validated in run `52271593685`; runtime modem parity
+   still needs device test) and any other vendor-specific kernel interfaces.
 7. SELinux policy, verified-boot state, and whether DTBO overlay application
    works with the new base/overlay DTS.
 8. `product_a` contents (hashed, not extracted) and any HyperOS 4-specific
@@ -428,20 +517,28 @@ This is the largest newly confirmed incompatibility.
 
 1. Keep compilation cloud-only and keep the build as compile/static validation
    only; do not create a package, Release, or device action from this state.
-2. Resolve the ION/DMA-heap blocker in a separate reviewed step: determine
-   whether vendor graphics/camera/codec/DRM paths can run on the available
-   DMA heaps with the missing secure heaps registered, or whether a tested
-   `/dev/ion` compatibility layer/port is required. Validate DT
-   reserved-memory/SSMR mappings before adding any heap nodes.
-3. Extend/apply DTS/config changes through a project script (never edit
-   upstream checkouts directly), then rebuild in GitHub Actions and re-run
-   the extended static verifier. Treat overlay/compatible deltas as unresolved
-   until each critical subsystem has a match.
+2. Finish ION/DMA-heap verification in separate reviewed steps: compile-check
+   the new compat layer (done in run `52265116429` for the source patch),
+   validate every explicit error path, and resolve or keep blocked the
+   secure/page heaps (`mtk_2d_fr_region`, page-uncached heaps, `ssheap` DT
+   backing, SSMR 2D_FR/TUI) before claiming coverage. Validate DT
+   reserved-memory/SSMR mappings before adding any heap nodes; runtime
+   gralloc/camera/codec/DRM/APU compatibility remains `NEEDS_DEVICE_TEST`.
+3. Continue applying DTS/config changes through reviewed project scripts
+   (never edit upstream checkouts directly), rebuild in GitHub Actions, and
+   re-run the extended static verifier. Treat overlay/compatible deltas as
+   unresolved until each critical subsystem has a match; do not blindly add
+   `ssheap` nodes or vendor UFS feature symbols.
 4. Validate boot v2 repacking against the supplied TWRP/4.19.325 baseline and
-   stock DT table/DTBO layout; design any custom packaging to avoid flashing
-   `dtbo` by default rather than using upstream AnyKernel3 `write_boot`.
-5. Resolve or explicitly document hardware variant and init/device-node
-   expectations; require owner confirmation of the actual hardware variants.
+   stock DT table/DTBO layout. The patched `build.sh` now strips dtbo/dlkm
+   writes and fails closed, but packaging stays disabled until a reviewed
+   rosemary template and restore path exist; never use upstream AnyKernel3
+   `write_boot` defaults.
+5. Finish cloud/device validation of the built-in UDC zlib integration and
+   preserve the real-module/no-stub rule; resolve or explicitly document
+   `mi_memory`, MET, `gf_spi`, UFS feature, hardware variant and
+   init/device-node expectations; require owner confirmation of actual
+   hardware variants.
 6. Only after static compatibility and boot-layout validation, ask the owner
    for explicit approval for a device-side test with a verified restore path.
    Never claim “ready to flash” from compilation alone.

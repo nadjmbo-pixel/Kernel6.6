@@ -43,8 +43,16 @@ authorizes flashing or device-side testing.
 - Kernel root `Makefile` adds `drivers-y += kernel_device_modules-6.6/` when
   `CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y`, and adds the six MediaTek
   connectivity directories to `drivers-y` when `CONFIG_WLAN_DRV_BUILD_IN=y`
-  (lines 769-792). `mediatek_modules/udc` and `met_drv_v3` are **not** added by
-  that Makefile integration.
+  (lines 769-792). In the unmodified upstream tree `mediatek_modules/udc` and
+  `met_drv_v3` are **not** added by that Makefile integration; the reviewed
+  cloud remediation patch `kernel-6.6-0003-build-mtk-udc-lib.patch` adds
+  `mediatek_modules/udc/` when `CONFIG_MTK_ECCI_DRIVER=y` (commit `6b35308`),
+  and `mediatek-modules-0001-udc-lib-builtin.patch` makes its Kbuild use
+  `obj-y` in-tree while keeping `obj-m` for `KBUILD_EXTMOD`;
+  `mediatek-modules-0002-udc-zprefix-symbols.patch` adds `-DZ_PREFIX` to
+  avoid zlib symbol collisions (e.g. `crc32` with nanohub `comms.c`);
+  cloud run `52271593685` (`d4b776c`) compile/link/validation succeeded.
+  `met_drv_v3` remains unintegrated.
 - Kernel `drivers/Kconfig` sources `drivers/kernelsu/Kconfig` and
   `drivers/Makefile` adds `obj-$(CONFIG_KSU) += kernelsu/`.
 - `rosemary_66_defconfig` enables `CONFIG_KSU=y`, `CONFIG_LTO_CLANG_THIN=y`,

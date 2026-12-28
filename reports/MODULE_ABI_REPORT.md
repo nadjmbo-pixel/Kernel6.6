@@ -118,9 +118,10 @@ enabled drivers into `Image.gz`. Relevant settings:
   `CONFIG_DEVICE_MODULES_PHY_MTK_UFS=y`, `CONFIG_SCSI_UFS_CRYPTO=y`; stock's
   `CONFIG_SCSI_UFS_FEATURE=y`, `CONFIG_SCSI_UFS_HPB=y`,
   `CONFIG_SCSI_UFS_TW=y` are absent from built config
-- Legacy ION: no `CONFIG_ION`/`CONFIG_MTK_ION` and zero ION driver
-  implementation in the pinned trees (only headers remain); DMA-heap config
-  has `CONFIG_DMABUF_HEAPS=y`, `CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y`
+- Legacy ION: no upstream `CONFIG_ION`/`CONFIG_MTK_ION` (pinned trees had
+  only headers); project adds `CONFIG_MTK_ION_COMPAT=y` and
+  `mtk_ion_compat.c` over the 6.6 MTK DMA-BUF heaps. DMA-heap config has
+  `CONFIG_DMABUF_HEAPS=y`, `CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y`
 - `CONFIG_MTK_MET` is not set / absent from the defconfig.
 
 Kernel root `Makefile` integration:
@@ -133,8 +134,30 @@ Kernel root `Makefile` integration:
   `connectivity/wlan/core/gen4m`, `connectivity/bt/mt66xx/wmt`,
   `connectivity/gps/gps_stp`, `connectivity/fmradio`.
 - `mediatek_modules/udc` and `mediatek_modules/met_drv_v3` are **not** in the
-  kernel `Makefile` integration. `mediatek_modules/udc/Kbuild` is `obj-m +=
-  udc_lib.o`; `met_drv_v3/Kbuild` only builds MET when enabled.
+  unmodified kernel `Makefile` integration. `mediatek_modules/udc/Kbuild` is
+  `obj-m += udc_lib.o`; `met_drv_v3/Kbuild` only builds MET when enabled.
+  Project commits `6b35308` + `d4b776c` add reviewed patches
+  (`mediatek-modules-0001-udc-lib-builtin.patch`,
+  `mediatek-modules-0002-udc-zprefix-symbols.patch`,
+  `kernel-6.6-0003-build-mtk-udc-lib.patch`) so the real in-tree
+  `mediatek_modules/udc` zlib library is built as `obj-y` via
+  `drivers-y += mediatek_modules/udc/` when `CONFIG_MTK_ECCI_DRIVER=y`,
+  while preserving `obj-m` for external-module builds and prefixing zlib
+  symbols (`-DZ_PREFIX`). Run `52268187431` (`6b35308`) compiled all UDC zlib
+  objects cleanly but hit duplicate `crc32` against nanohub `comms.o` at final
+  link; `d4b776c` adds `-DZ_PREFIX`, and run `52271593685` passed compile,
+  link and static validation (`validation-status.txt=0`) with the UDC built-in
+  marker in `Image`. Runtime modem/UDC parity is `NEEDS_DEVICE_TEST`.
+- Kernel config also gains `CONFIG_MTK_ION_COMPAT=y` via
+  `kernel-6.6-0001-enable-mtk-ion-compat.patch`; see §3.1 and
+  `COMPATIBILITY_REPORT.md` §5.
+- **UFS vendor feature dead-code finding:** `device-modules/drivers/ufs/vendor`
+  Kconfig/Makefile define `UFSFEATURE`/`UFSSHPB`/`UFSTW`/`UFSHID`/`UFSRINGBUF`
+  and compile their objects when enabled, but no non-vendor source calls
+  `ufsf_*`/feature hooks; `ufs-mediatek.c`/`ufs-mediatek.h`/sysfs have no
+  hooks and `ufs-mediatek-btag.c` checks `CONFIG_SCSI_UFS_HPB` (a different
+  symbol; no HPB header in tree). Enabling those config symbols adds
+  unreferenced feature code, not restored 4.19 UFS parity.
 
 ### Module-by-module compatibility assessment
 
@@ -148,9 +171,10 @@ Kernel root `Makefile` integration:
 | `gps_drv.ko` | Built-in GPS STP path (`connectivity/gps/gps_stp`) | Same; GPS unverified. |
 | `fmradio_drv_mt6631.ko` | Built-in FM radio path (`connectivity/fmradio`) | Same; FM unverified. |
 | `fpsgo.ko` | Source for built-in FPSGO v3 exists in `device-modules/drivers/misc/mediatek/performance/fpsgo_v3`; `CONFIG_MTK_FPSGO_V3=y` | Vendor proprietary module cannot load. In-kernel FPSGO is present, but sysfs/API and scheduler behavior parity are unverified. Its `__versions` references `fstb_*`/`xgf_*` symbols from the 4.19 kernel. |
-| `udc_lib.ko` | Device-modules ECCCI has `eccci/udc/udc.o` built under `CONFIG_MTK_ECCCI_DRIVER=y`; `mediatek_modules/udc` (`udc_lib.o`) is not integrated in kernel Makefile | Vendor module cannot load. Whether the built-in ECCCI UDC provides the same `register_udc_functions`/modem service interface is unverified. |
+| `udc_lib.ko` | Device-modules ECCCI has `eccci/udc/udc.o` built under `CONFIG_MTK_ECCI_DRIVER=y`; commits `6b35308` + `d4b776c` build the real in-tree `mediatek_modules/udc` zlib library (`adler32.c`, `crc32.c`, `zutil.c`, `deflate.c`, `trees.c`, `udc_lib_main.c`, `-DZ_SOLO -DZ_PREFIX`) built-in and register callbacks via `register_udc_functions`, preserving external `obj-m` builds | Vendor 4.19 module still cannot load; real built-in callback implementation is wired in source instead of relying on the unbuilt module. Objects compiled cleanly in run `52268187431`, which then failed final link on duplicate `crc32` with nanohub `comms.o`; `d4b776c` adds `-DZ_PREFIX` and run `52271593685` passed compile, link and static validation with the UDC built-in marker in `Image`. Device modem/UDC runtime parity remains `NEEDS_DEVICE_TEST`. No fake stub was added. |
 | `met.ko` | `CONFIG_MTK_MET` not enabled; `mediatek_modules/met_drv_v3` not integrated | No built-in replacement configured. Vendor module cannot load. Minimal module (`printk`/`module_layout` only), but runtime consumers unverified. |
 | `mi_memory.ko` | No matching `CONFIG_MI_MEMORY` or source integration found in inspected 6.6 trees | **Missing replacement.** Vendor module requires 4.19 symbol versions including Xiaomi-specific UFS hooks (`ufshcd_read_desc_mi`, `send_ufs_hba_data`, `ufs_read_desc_param`) and cannot load into 6.6. |
+| UFS vendor features | 6.6 config lacks stock `CONFIG_SCSI_UFS_FEATURE`/`HPB`/`TW`; vendor Kconfig equivalents exist but feature objects are unreferenced/dead in non-vendor UFS sources | **Unproven/blocked.** Enabling them would compile unreferenced code, not restore integration; `ufs-mediatek-btag.c` checks nonexistent `CONFIG_SCSI_UFS_HPB`. |
 | `gf_spi.ko` (modules.load only) | File absent from ROM vendor modules; new base has `fpc_tee@0` (`fpc,fpc_spi`), `fpsensor_fp_eint` and `fpsensor_finger` (`mediatek,fingerprint`, `mediatek,goodix-fp`); built-in `CONFIG_FPC_FINGERPRINT=y` and `CONFIG_GOODIX_FINGERPRINT=y` with `goodix_fp` misc device and FPC driver | **Unresolved runtime/integration gap**: built-in paths exist, but actual sensor variant and HAL/device-node parity (`/dev/goodix_fp`, FPC ABI) are unverified. |
 
 ### 3.1 Additional built-in interfaces relevant to module/device-node parity
@@ -160,11 +184,11 @@ boundary that vendor init/userspace expects:
 
 | Interface | 6.6 built-in/config | Stock/ROM expectation | Assessment |
 |---|---|---|---|
-| Legacy ION | No `CONFIG_ION`/`CONFIG_MTK_ION`; no ION driver implementation in pinned trees; DMA heaps built (`mtk_system_heap`, `mtk_sec_heap`) | Stock `CONFIG_ION=y`, `CONFIG_MTK_ION=y`; vendor ueventd creates `/dev/ion`; gralloc/codec depend on `libion.so`/`libion_mtk.so` | **Hard blocker/high risk** until DMA-heap fallback or a tested shim/port is proven; see `COMPATIBILITY_REPORT.md` §5. |
+| Legacy ION | No upstream `CONFIG_ION`/`CONFIG_MTK_ION`; project adds real `/dev/ion` compat driver `mtk_ion_compat.c` under `CONFIG_MTK_ION_COMPAT=y` over registered 6.6 MTK DMA-BUF heaps (compiled/linked in cloud run `52265116429`) | Stock `CONFIG_ION=y`, `CONFIG_MTK_ION=y`; vendor ueventd creates `/dev/ion`; gralloc/codec depend on `libion.so`/`libion_mtk.so` | **Source implemented; runtime NEEDS_DEVICE_TEST.** Explicit remaining gaps: secure INIT_ZERO, `ION_MM_CONFIG_BUFFER`/`GET_IOVA`/`SYS_GET_PHYS`/USE_PA sync unimplemented, missing `mtk_2d_fr_region`(+aligned) and page-uncached heaps (`ssheap` backing absent), 2D_FR hardcoded off/TUI disabled; see `COMPATIBILITY_REPORT.md` §5. |
 | Touch | `focaltech-ft3418.c` + `GT9886` + `xiaomi_touch`, config for FT3418/GT9886/Xiaomi feature; DT `touchscreen@38` + `goodix-gtx8@5d` | Stock uses `focaltech_touch` (`CONFIG_TOUCHSCREEN_FTS=y`) + Goodix GTX8; vendor touchfeature expects `/dev/xiaomi-touch` and sysfs `fod_status` | Variant/driver binding parity unverified. |
 | Fingerprint | Built-in FPC and Goodix drivers; `goodix_fp` misc device; DT FPC/Goodix nodes | Vendor HAL expects `/dev/goodix_fp`; `gf_spi.ko` absent from ROM; stock built FPC/Goodix drivers too | Built-in coverage improved, runtime probe/HAL ABI unverified. |
 | NFC | Standalone `st21nfc` built-in (`CONFIG_NFC_ST21NFC=y`, `CONFIG_NFC` off); DT `st21nfc@8` (`st,st21nfc`) | Stock DT has MTK NFC nodes (`mediatek,nfc-gpio-v2`, `mt6382_nfc`); vendor `init.stnfc.rc` starts NFC HAL for rosemary and ueventd expects `/dev/st21nfc` | Hardware/HAL ioctl parity unverified. |
-| UFS | `DEVICE_MODULES_SCSI_UFS_MEDIATEK` + `DEVICE_MODULES_PHY_MTK_UFS` built-in; DT `uhshci@11270000`, `ufs-phy@11fa0000` | Stock enables MTK UFS + `SCSI_UFS_FEATURE`/`HPB`/`TW`; `mi_memory.ko` expects Xiaomi UFS hooks | Boot-critical; feature parity and Xiaomi hooks missing/unverified. |
+| UFS | `DEVICE_MODULES_SCSI_UFS_MEDIATEK` + `DEVICE_MODULES_PHY_MTK_UFS` built-in; DT `uhshci@11270000`, `ufs-phy@11fa0000` | Stock enables MTK UFS + `SCSI_UFS_FEATURE`/`HPB`/`TW`; `mi_memory.ko` expects Xiaomi UFS hooks | Boot-critical; vendor feature objects are currently unreferenced/dead, and Xiaomi hooks are missing/unverified. |
 | Display | DRM MediaTek V2 + rosemary panel driver; DT `dsi@14014000`/`panel@0`; chosen LCM `k7_38_0c_0a...` | Stock uses `CONFIG_MTK_FB=y` (DRM off); stock overlay chosen LCM `nt35695...` | Panel/display stack parity unverified. |
 
 ## 4. Conclusion
@@ -176,12 +200,20 @@ boundary that vendor init/userspace expects:
 - Init scripts will still attempt `insmod` at boot (`vendor/bin/init.insmod.sh`
   has no `set -e`). Failures may be tolerated for drivers that are built in,
   but that behavior is not verified on a phone.
-- `mi_memory`, `met` (enabled state), `udc_lib` parity, and the absent
-  `gf_spi` module remain concrete module gaps. Built-in FPC/Goodix,
-  FT3418/GT9886 touch, ST21NFC and MTK UFS paths improve static coverage, but
-  none are device-tested; legacy ION is absent while vendor libraries and
-  gralloc still import `libion`/`libion_mtk` and require `/dev/ion` or missing
-  secure DMA-heap nodes.
-- **Status: module ABI compatibility is BLOCKED for a direct 6.6 swap; only
-  compiled-in replacement paths exist for some subsystems and none are
-  device-tested.**
+- `mi_memory`, `met` (enabled state), `udc_lib` runtime parity, UFS
+  FEATURE/HPB/TW integration, and the absent `gf_spi` module remain concrete
+  module gaps. The `udc_lib` gap now has a real source-level built-in
+  integration (`6b35308` + `d4b776c`; compile, link and validation passed in
+  `52271593685`) rather than a stub;
+  built-in FPC/Goodix, FT3418/GT9886 touch, ST21NFC and MTK UFS paths improve
+  static coverage, but none are device-tested.
+- Legacy ION now has a compiled-in `/dev/ion` compatibility driver (cloud
+  run `52265116429`) that maps legacy system/multimedia/secure heaps onto
+  registered 6.6 MTK DMA-BUF heaps, with explicit errors for unsupported
+  secure/page commands and unbacked 2D_FR/page heaps. Vendor libraries and
+  gralloc still require runtime validation (`NEEDS_DEVICE_TEST`); system
+  `libdmabufheap.so` ION helpers remain stubs.
+- **Status: module ABI compatibility is BLOCKED for a direct 6.6 swap.
+  Compiled-in replacement paths now exist for several subsystems (including
+  legacy ION and UDC), but none are device-tested
+  and `mi_memory`/MET/UFS feature parity remain unresolved.**
