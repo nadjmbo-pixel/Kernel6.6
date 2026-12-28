@@ -1,0 +1,49 @@
+checked_at=2026-12-28T09:05:33.017395+00:00
+total_count=21
+run 52262515935 name='CI monitor probe' event=push status=in_progress conclusion=None head=af4ec77de1d6 created=2026-12-28T09:05:28Z updated=2026-12-28T09:05:31Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52262515935
+run 52262438433 name='NBKERNEL cloud build' event=push status=in_progress conclusion=None head=1019f744185e created=2026-12-28T09:05:00Z updated=2026-12-28T09:05:03Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52262438433
+run 52185591673 name='CI monitor probe' event=push status=completed conclusion=success head=01e6535f5f03 created=2026-12-27T23:05:58Z updated=2026-12-27T23:06:09Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52185591673
+run 52185515312 name='NBKERNEL cloud build' event=push status=completed conclusion=success head=0c9e845bd355 created=2026-12-27T23:05:21Z updated=2026-12-27T23:23:19Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52185515312
+run 52177560359 name='CI monitor probe' event=push status=completed conclusion=success head=cb19c8375149 created=2026-12-27T21:57:41Z updated=2026-12-27T21:57:51Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52177560359
+run 52175615465 name='CI monitor probe' event=push status=completed conclusion=success head=a00c2c6ae3e8 created=2026-12-27T21:40:47Z updated=2026-12-27T21:41:00Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52175615465
+run 52175477862 name='CI monitor probe' event=push status=completed conclusion=success head=70eb5daffe4a created=2026-12-27T21:39:37Z updated=2026-12-27T21:39:49Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52175477862
+run 52175465525 name='NBKERNEL cloud build' event=push status=completed conclusion=success head=760db27726a6 created=2026-12-27T21:39:31Z updated=2026-12-27T22:01:53Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52175465525
+run 52175319352 name='CI monitor probe' event=push status=completed conclusion=success head=2463c664f196 created=2026-12-27T21:38:12Z updated=2026-12-27T21:38:21Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52175319352
+run 52173916738 name='CI monitor probe' event=push status=completed conclusion=success head=e506da7390cf created=2026-12-27T21:26:18Z updated=2026-12-27T21:26:28Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52173916738
+run 52172968586 name='CI monitor probe' event=push status=completed conclusion=success head=3048334f6db7 created=2026-12-27T21:18:31Z updated=2026-12-27T21:18:45Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52172968586
+run 52167872491 name='CI monitor probe' event=push status=completed conclusion=success head=2d01d7705006 created=2026-12-27T20:35:55Z updated=2026-12-27T20:36:06Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52167872491
+run 52167563034 name='CI monitor probe' event=push status=completed conclusion=success head=89a8816de481 created=2026-12-27T20:33:22Z updated=2026-12-27T20:33:37Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52167563034
+run 52167454920 name='CI monitor probe' event=push status=completed conclusion=success head=821078e79d91 created=2026-12-27T20:32:28Z updated=2026-12-27T20:32:39Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52167454920
+run 52167426421 name='NBKERNEL cloud build' event=push status=completed conclusion=success head=9f5c1a0902ab created=2026-12-27T20:32:14Z updated=2026-12-27T21:33:24Z url=https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52167426421
+ccache caches total_count=3
+  cache ccache-Linux-52185515312-1 ref=refs/heads/main size=159748763 created=2026-12-27T23:23:03.676245Z last_accessed=2026-12-27T23:23:03.676245Z
+  cache ccache-Linux-52175465525-1 ref=refs/heads/main size=154336550 created=2026-12-27T22:01:33.793079Z last_accessed=2026-12-27T23:07:56.447623Z
+  cache ccache-Linux-52167426421 ref=refs/heads/main size=148742233 created=2026-12-27T21:33:21.964967Z last_accessed=2026-12-27T21:42:08.042274Z
+  job 161372758719 name='Clone upstreams and build Linux 6.6' status=completed conclusion=success started=2026-12-27T23:05:23Z completed=2026-12-27T23:23:19Z runner=GitHub Actions 1000003137
+    step 1 'Set up job': completed success started=2026-12-27T23:05:24Z completed=2026-12-27T23:05:26Z
+    step 2 'Checkout project': completed success started=2026-12-27T23:05:26Z completed=2026-12-27T23:05:27Z
+    step 3 'Install build dependencies': completed success started=2026-12-27T23:05:27Z completed=2026-12-27T23:05:49Z
+    step 4 'Clone all pinned-branch upstream repositories': completed success started=2026-12-27T23:05:49Z completed=2026-12-27T23:07:56Z
+    step 5 'Restore compiler cache': completed success started=2026-12-27T23:07:56Z completed=2026-12-27T23:07:57Z
+    step 6 'Configure and compile kernel': completed success started=2026-12-27T23:07:57Z completed=2026-12-27T23:23:01Z
+    step 7 'Save compiler cache': completed success started=2026-12-27T23:23:01Z completed=2026-12-27T23:23:03Z
+    step 8 'Statically validate built artifacts': completed success started=2026-12-27T23:23:03Z completed=2026-12-27T23:23:04Z
+    step 9 'Upload build outputs and logs': completed success started=2026-12-27T23:23:04Z completed=2026-12-27T23:23:07Z
+    step 10 'Publish results to ci-results branch': completed success started=2026-12-27T23:23:07Z completed=2026-12-27T23:23:17Z
+    step 11 'Enforce build result': completed success started=2026-12-27T23:23:17Z completed=2026-12-27T23:23:17Z
+    step 22 'Post Checkout project': completed success started=2026-12-27T23:23:17Z completed=2026-12-27T23:23:17Z
+    step 23 'Complete job': completed success started=2026-12-27T23:23:17Z completed=2026-12-27T23:23:17Z
+  job 161619384888 name='Clone upstreams and build Linux 6.6' status=in_progress conclusion=None started=2026-12-28T09:05:03Z completed=None runner=GitHub Actions 1000003151
+    step 1 'Set up job': completed success started=2026-12-28T09:05:03Z completed=2026-12-28T09:05:04Z
+    step 2 'Checkout project': completed success started=2026-12-28T09:05:04Z completed=2026-12-28T09:05:05Z
+    step 3 'Install build dependencies': completed success started=2026-12-28T09:05:05Z completed=2026-12-28T09:05:22Z
+    step 4 'Clone all pinned-branch upstream repositories': in_progress None started=2026-12-28T09:05:22Z completed=None
+    step 5 'Apply reviewed remediation patches': pending None started=None completed=None
+    step 6 'Restore compiler cache': pending None started=None completed=None
+    step 7 'Configure and compile kernel': pending None started=None completed=None
+    step 8 'Save compiler cache': pending None started=None completed=None
+    step 9 'Statically validate built artifacts': pending None started=None completed=None
+    step 10 'Upload build outputs and logs': pending None started=None completed=None
+    step 11 'Publish results to ci-results branch': pending None started=None completed=None
+    step 12 'Enforce build result': pending None started=None completed=None
+    step 24 'Post Checkout project': pending None started=None completed=None
