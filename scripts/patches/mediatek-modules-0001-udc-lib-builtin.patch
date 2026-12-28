@@ -1,0 +1,19 @@
+diff --git a/udc/Kbuild b/udc/Kbuild
+index 37ba0a6..5c7bed4 100644
+--- a/udc/Kbuild
++++ b/udc/Kbuild
+@@ -11,7 +11,14 @@
+ # GNU General Public License for more details.
+ #
+ 
++# NBKERNEL: build the real MTK UDC zlib library into vmlinux when the tree
++# is compiled in-kernel (Linux 6.6 ECCCI port expects its callbacks), while
++# preserving module builds for out-of-tree use.
++ifdef KBUILD_EXTMOD
+ obj-m += udc_lib.o
++else
++obj-y += udc_lib.o
++endif
+ 
+ udc_lib-y += \
+ 	adler32.o \

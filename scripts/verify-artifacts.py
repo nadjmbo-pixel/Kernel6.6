@@ -438,6 +438,14 @@ def main() -> int:
         )
     print("OK   Image contains mtk_ion_compat legacy /dev/ion marker")
 
+    if b"udc lib init" not in image:
+        fail(
+            "Image does not contain the MTK UDC zlib marker string; "
+            "CONFIG_MTK_ECCI_DRIVER=y is set but mediatek_modules/udc "
+            "was not linked built-in"
+        )
+    print("OK   Image contains MTK UDC zlib (udc_lib) built-in marker")
+
     # Verify reviewed remediation patches were actually applied to the cloud
     # checkouts.  The validation step runs from the repository root, where
     # work/upstream/ exists; skip this only when validating an extracted
@@ -493,9 +501,20 @@ def main() -> int:
                 fail(f"patched kernel build.sh lacks safety marker: {needle!r}")
         if 'cp "$OUT/dtbo.img" "$stage/dtbo.img"' in build_text:
             fail("patched kernel build.sh still copies dtbo.img into AnyKernel3")
+        udc_kbuild = (
+            Path.cwd() / "work/upstream/mediatek-modules/udc/Kbuild"
+        )
+        udc_text = udc_kbuild.read_text(encoding="utf-8", errors="replace")
+        if "obj-y += udc_lib.o" not in udc_text or "obj-m += udc_lib.o" not in udc_text:
+            fail("patched mediatek-modules/udc/Kbuild lacks built-in/module udc_lib rules")
+        kern_makefile = Path.cwd() / "work/upstream/kernel-6.6/Makefile"
+        kern_make_text = kern_makefile.read_text(encoding="utf-8", errors="replace")
+        if "drivers-y += mediatek_modules/udc/" not in kern_make_text:
+            fail("patched kernel Makefile lacks mediatek_modules/udc built-in rule")
         print(
             "OK   patched ION compat source, Kconfig, Makefile, defconfig, "
-            "mt6785.dts root compatible and safe AnyKernel3 packaging verified "
+            "mt6785.dts root compatible, safe AnyKernel3 packaging and "
+            "built-in MTK UDC zlib rules verified "
             f"({ion_driver.stat().st_size} bytes)"
         )
     else:
@@ -515,7 +534,7 @@ def main() -> int:
         f"mt6785.dtb: model={model!r} compatible={compat!r} "
         f"nodes={dtb_info['node_count']} props={dtb_info['prop_count']} symbols={len(base_symbols)}"
     )
-    root_compatibles = [p.decode("utf-8", "replace") for p in prop_strings(dtb_root.props.get("compatible", b""))]
+    root_compatibles = prop_strings(dtb_root.props.get("compatible", b""))
     if "mediatek,mt6785" not in root_compatibles:
         fail("mt6785.dtb root compatible lacks 'mediatek,mt6785' used by 6.6 ccci/mdp drivers")
     if STOCK_BASE_COMPATIBLE not in root_compatibles:

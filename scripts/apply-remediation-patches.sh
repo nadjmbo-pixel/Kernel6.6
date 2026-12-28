@@ -36,10 +36,12 @@ apply_repo_patches() {
 }
 
 apply_repo_patches device-modules "${PATCH_DIR}"/device-modules-*.patch
+apply_repo_patches mediatek-modules "${PATCH_DIR}"/mediatek-modules-*.patch
 apply_repo_patches kernel-6.6 "${PATCH_DIR}"/kernel-6.6-*.patch
 
 # Verify the expected source/config files are present after patching.
 DEV="${UPSTREAM_DIR}/device-modules"
+MTK="${UPSTREAM_DIR}/mediatek-modules"
 KERN="${UPSTREAM_DIR}/kernel-6.6"
 test -s "${DEV}/drivers/dma-buf/heaps/mtk_ion_compat.c"
 grep -q '^config MTK_ION_COMPAT$' "${DEV}/drivers/dma-buf/heaps/Kconfig"
@@ -59,6 +61,9 @@ if grep -q 'cp "$OUT/dtbo.img" "$stage/dtbo.img"' "${KERN}/build.sh"; then
   echo "ERROR: kernel build.sh still stages dtbo.img into AnyKernel3" >&2
   exit 1
 fi
+grep -q '^obj-y += udc_lib.o$' "${MTK}/udc/Kbuild"
+grep -q '^obj-m += udc_lib.o$' "${MTK}/udc/Kbuild"
+grep -q '^drivers-y += mediatek_modules/udc/$' "${KERN}/Makefile"
 
 echo "==> Remediation patches verified:"
 printf '    %s\n' \
@@ -67,7 +72,9 @@ printf '    %s\n' \
   "device-modules/drivers/dma-buf/heaps/Makefile" \
   "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)" \
   "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig" \
-  "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected)"
+  "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected)" \
+  "mediatek-modules/udc/Kbuild (udc_lib built-in with ECCCI; external module path preserved)" \
+  "kernel-6.6/Makefile (mediatek_modules/udc built-in when CONFIG_MTK_ECCCI_DRIVER=y)"
 
 # Record applied patch hashes for cloud build provenance when a log directory
 # is available in the caller's working directory.
