@@ -27,10 +27,10 @@ index 494e3f5..deda1e8 100644
  obj-$(CONFIG_DMABUF_HEAPS_DEBUG) += mtk_heap_debug.o
 diff --git a/drivers/dma-buf/heaps/mtk_ion_compat.c b/drivers/dma-buf/heaps/mtk_ion_compat.c
 new file mode 100644
-index 0000000..a764f26
+index 0000000..d65b306
 --- /dev/null
 +++ b/drivers/dma-buf/heaps/mtk_ion_compat.c
-@@ -0,0 +1,2091 @@
+@@ -0,0 +1,2085 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Legacy MediaTek ION (/dev/ion) compatibility driver for Linux 6.6.
@@ -1554,12 +1554,12 @@ index 0000000..a764f26
 +		break;
 +	case ION_MM_GET_IOVA:
 +	case ION_MM_GET_IOVA_EXT:
-+		req->u.iova.handle = p->u.iova.handle;
-+		req->u.iova.module_id = p->u.iova.module_id;
-+		req->u.iova.security = p->u.iova.security;
-+		req->u.iova.coherent = p->u.iova.coherent;
-+		req->u.iova.reserve_start = p->u.iova.reserve_start;
-+		req->u.iova.reserve_end = p->u.iova.reserve_end;
++		req->u.iova.handle = p->u.get_iova.handle;
++		req->u.iova.module_id = p->u.get_iova.module_id;
++		req->u.iova.security = p->u.get_iova.security;
++		req->u.iova.coherent = p->u.get_iova.coherent;
++		req->u.iova.reserve_start = p->u.get_iova.reserve_start;
++		req->u.iova.reserve_end = p->u.get_iova.reserve_end;
 +		break;
 +	default:
 +		break;
@@ -1637,12 +1637,12 @@ index 0000000..a764f26
 +		break;
 +	case ION_MM_GET_IOVA:
 +	case ION_MM_GET_IOVA_EXT:
-+		req->u.iova.handle = p->u.iova.handle;
-+		req->u.iova.module_id = p->u.iova.module_id;
-+		req->u.iova.security = p->u.iova.security;
-+		req->u.iova.coherent = p->u.iova.coherent;
-+		req->u.iova.reserve_start = p->u.iova.reserve_start;
-+		req->u.iova.reserve_end = p->u.iova.reserve_end;
++		req->u.iova.handle = p->u.get_iova.handle;
++		req->u.iova.module_id = p->u.get_iova.module_id;
++		req->u.iova.security = p->u.get_iova.security;
++		req->u.iova.coherent = p->u.get_iova.coherent;
++		req->u.iova.reserve_start = p->u.get_iova.reserve_start;
++		req->u.iova.reserve_end = p->u.get_iova.reserve_end;
 +		break;
 +	default:
 +		break;
@@ -1815,12 +1815,9 @@ index 0000000..a764f26
 +						       &cleanup_fd, &valid);
 +		if (!valid)
 +			return -EINVAL;
-+		if (ret) {
-+			data.fd.fd = ret;
-+			cleanup_fd = -1;
-+		} else {
-+			data.fd.fd = cleanup_fd;
-+		}
++		if (ret)
++			return ret;
++		data.fd.fd = cleanup_fd;
 +		break;
 +	}
 +
@@ -1951,12 +1948,9 @@ index 0000000..a764f26
 +						       &cleanup_fd, &valid);
 +		if (!valid)
 +			return -EINVAL;
-+		if (ret) {
-+			data.fd.fd = ret;
-+			cleanup_fd = -1;
-+		} else {
-+			data.fd.fd = cleanup_fd;
-+		}
++		if (ret)
++			return ret;
++		data.fd.fd = cleanup_fd;
 +		break;
 +	}
 +
