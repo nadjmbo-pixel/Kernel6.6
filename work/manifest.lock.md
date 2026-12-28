@@ -77,3 +77,20 @@ authorizes flashing or device-side testing.
   `db3bae0657adb85edabf517e77ed586b3839d889ee45997260ab9bc9d288c65f`.
 - `super.raw` (from chunked `super.raw.gz.000-.003`): size `9,126,805,504`,
   SHA-256 `5996d4e3174271c60bc1b6004e32888ae34368325582314053994f6ec3bb4781`.
+
+
+## Additional read-only remediation references (pinned 2026-12-28)
+
+These repositories are reference-only. They must be cloned under `work/upstream/references/`, never merged wholesale, and never pushed to. Inspect their license and relevant source provenance before adapting any code. The exact immutable commits were verified through GitHub on 2026-12-28.
+
+| Name | URL | Ref | Exact commit | Purpose / warning | Local reference path |
+|---|---|---|---|---|---|
+| rosemary legacy kernel | https://github.com/ramabondanp/kernel_xiaomi_rosemary | `R` | `73e4193336fa468af3e3952fb933fb2bbd1e5943` | Exact rosemary/MT6785 4.19 reference for DTS, ION, Trusted Memory and SSMR; audit license and exact paths | `work/upstream/references/kernel_xiaomi_rosemary` |
+| Realme MT6785 kernel | https://github.com/realme-mt6785-devs/android_kernel_realme_mt6785 | `lineage-24.0` | `f957aea259276cf05288ffa13dc3167dd5f2183d` | MT6785 Trusted Memory/SSMR/ION/UFS reference; hardware/vendor variant may differ | `work/upstream/references/android_kernel_realme_mt6785` |
+| rosemary device tree/config | https://github.com/xiaomi-mt6785-dev/android_device_xiaomi_rosemary | `lineage-24.0` | `ebc22a8b6b6035477b928db23b1d42542781317f` | Device build config and hardware declarations; not proof of owner's HyperOS stack | `work/upstream/references/android_device_xiaomi_rosemary` |
+| rosemary proprietary vendor metadata | https://github.com/xiaomi-mt6785-dev/proprietary_vendor_xiaomi_rosemary | `lineage-24.0` | `c9ac48f57ae7992c5d9f2ca6cc114557d7c54dac` | Inspect manifests/config only; do not publish or copy proprietary blobs | `work/upstream/references/proprietary_vendor_xiaomi_rosemary` |
+| Xiaomi MI memory/UFS example | https://github.com/projects-nexus/nexus_kernel_xiaomi_sm8250 | commit | `d26c193dcd97812a9a565ac40fe5092cc9a18fbf` | Qualcomm SM8250 only; conceptual reference, not MT6785 drop-in code | `work/upstream/references/nexus_kernel_xiaomi_sm8250` |
+| MediaTek secure heap example | https://github.com/MotorolaMobilityLLC/kernel-mtk | commit | `4cbe43fe20dc19b9c5218553468efb3b868567c5` | Different platform; inspect secure heap/SSHEAP API evolution only | `work/upstream/references/kernel-mtk` |
+| Current MT6785 Linux 6.6 base | https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6 | commit | `2e2a4183fe1a63d1fd0f714d0f830cb951de5010` | Compare against the project's existing pinned build checkout; do not create a second active build source | `work/upstream/references/kernel_xiaomi_mt6785-6.6` |
+
+**Important:** Commit SHAs identify source snapshots only. Before copying/adapting code, verify the license file and SPDX headers at the pinned commit, record any license obligations, and preserve copyright notices. If license compatibility is unclear, use the repository only for behavioral comparison and reimplement from documented interfaces.
