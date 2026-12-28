@@ -401,8 +401,11 @@ def main() -> int:
         "CONFIG_MTK_FPSGO_V3=y",
         "CONFIG_MTK_ECCCI_DRIVER=y",
         "CONFIG_DEBUG_INFO_NONE=y",
+        "CONFIG_COMPAT=y",
+        "CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y",
         "CONFIG_DMABUF_HEAPS=y",
         "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y",
+        "CONFIG_MTK_ION_COMPAT=y",
         "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=y",
         "CONFIG_MTK_SECURE_MEM_SUPPORT=y",
         "CONFIG_MTK_PROT_MEM_SUPPORT=y",
@@ -426,6 +429,55 @@ def main() -> int:
     if "CONFIG_DEBUG_INFO_BTF=y" in config_lines:
         fail("CONFIG_DEBUG_INFO_BTF is still enabled despite cloud compile override")
     print("OK   .config has no DEBUG_INFO_BTF (compile-only override active)")
+
+    ion_marker = b"mtk_ion_compat: legacy /dev/ion ABI"
+    if ion_marker not in image:
+        fail(
+            "Image does not contain the mtk_ion_compat marker string; "
+            "CONFIG_MTK_ION_COMPAT=y is set but the driver was not linked"
+        )
+    print("OK   Image contains mtk_ion_compat legacy /dev/ion marker")
+
+    # Verify reviewed remediation patches were actually applied to the cloud
+    # checkouts.  The validation step runs from the repository root, where
+    # work/upstream/ exists; skip this only when validating an extracted
+    # artifact directory without a source tree.
+    dev_heaps = Path.cwd() / "work/upstream/device-modules/drivers/dma-buf/heaps"
+    kern_defconfig = (
+        Path.cwd()
+        / "work/upstream/kernel-6.6/arch/arm64/configs/rosemary_66_defconfig"
+    )
+    if dev_heaps.is_dir() and kern_defconfig.is_file():
+        ion_driver = dev_heaps / "mtk_ion_compat.c"
+        if not ion_driver.is_file() or ion_driver.stat().st_size == 0:
+            fail(f"patched ION compat driver missing or empty: {ion_driver}")
+        driver_text = ion_driver.read_text(encoding="utf-8", errors="replace")
+        for needle in (
+            'name = "ion"',
+            "misc_register(&ion_compat_misc)",
+            "dma_heap_find(",
+            "dma_heap_buffer_alloc(",
+            "ion_compat_ioctl_native",
+            "ion_compat_ioctl_compat",
+            ".compat_ioctl = ion_compat_compat_ioctl",
+            "MODULE_LICENSE(\"GPL v2\")",
+        ):
+            if needle not in driver_text:
+                fail(f"patched ION compat driver lacks expected element: {needle!r}")
+        kconfig_text = (dev_heaps / "Kconfig").read_text(encoding="utf-8", errors="replace")
+        if "config MTK_ION_COMPAT" not in kconfig_text:
+            fail("patched device-modules heaps Kconfig lacks config MTK_ION_COMPAT")
+        makefile_text = (dev_heaps / "Makefile").read_text(encoding="utf-8", errors="replace")
+        if "obj-$(CONFIG_MTK_ION_COMPAT) += mtk_ion_compat.o" not in makefile_text:
+            fail("patched device-modules heaps Makefile lacks mtk_ion_compat.o build rule")
+        if "CONFIG_MTK_ION_COMPAT=y" not in kern_defconfig.read_text(encoding="utf-8", errors="replace"):
+            fail("patched rosemary_66_defconfig lacks CONFIG_MTK_ION_COMPAT=y")
+        print(
+            "OK   patched ION compat source, Kconfig, Makefile and defconfig verified "
+            f"({ion_driver.stat().st_size} bytes)"
+        )
+    else:
+        print("NOTE patched upstream source tree not found from workspace; source checks skipped")
 
     dts_dir = out / "kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek"
     dtb = check_required(dts_dir / "mt6785.dtb")
@@ -475,10 +527,39 @@ def main() -> int:
             f"DMA heap names referenced by stock vendor gralloc or 6.6 kernel drivers "
             f"but not registered by current DT/config: {missing_heaps}"
         )
-    if "CONFIG_ION=y" not in config_lines and "CONFIG_MTK_ION=y" not in config_lines:
+    legacy_heap_coverage = {
+        "system(0)": {"system", "system-uncached"},
+        "multimedia(10)/camera(12)": {"mtk_mm", "mtk_mm-uncached"},
+        "multimedia_sec(13)": {"mtk_svp_region", "mtk_svp_region-aligned"},
+        "multimedia_prot(16)": {"mtk_prot_region", "mtk_prot_region-aligned"},
+        "multimedia_2d_fr(17)": {"mtk_2d_fr_region", "mtk_2d_fr_region-aligned"},
+        "multimedia_wfd(18)": {"mtk_wfd_region", "mtk_wfd_region-aligned"},
+    }
+    for legacy_id, backing in legacy_heap_coverage.items():
+        present = sorted(backing & available_heaps)
+        if present:
+            print(f"Legacy ION heap {legacy_id}: backed by {present}")
+        else:
+            print(
+                f"Legacy ION heap {legacy_id}: UNSUPPORTED on this build/DT "
+                "(allocations fail explicitly with -ENODEV)"
+            )
+    legacy_ion_cfg = "CONFIG_ION=y" in config_lines or "CONFIG_MTK_ION=y" in config_lines
+    compat_ion_cfg = "CONFIG_MTK_ION_COMPAT=y" in config_lines
+    if not legacy_ion_cfg and not compat_ion_cfg:
         warn(
             "legacy ION is absent from the 6.6 config (stock has CONFIG_ION=y, CONFIG_MTK_ION=y); "
             "vendor/system libs import ion_open/mt_ion_open and open /dev/ion"
+        )
+    elif compat_ion_cfg and not legacy_ion_cfg:
+        print(
+            "OK   legacy /dev/ion ABI provided by CONFIG_MTK_ION_COMPAT on top of "
+            "6.6 MTK DMA-BUF heaps (runtime ABI compatibility still NEEDS_DEVICE_TEST)"
+        )
+        warn(
+            "MTK_ION_COMPAT limitations: secure INIT_ZERO (6.6 mtk_sec_heap has no zero path), "
+            "ION_SYS_GET_PHYS, ION_MM_CONFIG_BUFFER/GET_IOVA and USE_PA cache sync return "
+            "explicit errors; legacy 2d_fr/prot-page/wfd-page heaps remain unbacked without DT/config support"
         )
     if "CONFIG_MTK_CAM_SECURITY_SUPPORT=y" not in config_lines:
         warn(

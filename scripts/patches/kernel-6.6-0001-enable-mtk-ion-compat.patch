@@ -1,0 +1,12 @@
+diff --git a/arch/arm64/configs/rosemary_66_defconfig b/arch/arm64/configs/rosemary_66_defconfig
+index f1b6312..e0f406b 100644
+--- a/arch/arm64/configs/rosemary_66_defconfig
++++ b/arch/arm64/configs/rosemary_66_defconfig
+@@ -979,6 +979,7 @@ CONFIG_DEVICE_MODULES_DRM_MEDIATEK=y
+ CONFIG_DRM_MEDIATEK_V2=y
+ CONFIG_DRM_PANEL_ROSEMARY_S6E8FC0=y
+ CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y
++CONFIG_MTK_ION_COMPAT=y
+ # CONFIG_DMABUF_HEAPS_SYSTEM is not set
+ # CONFIG_MTK_IOMMU is not set
+ # CONFIG_MTK_SMI is not set

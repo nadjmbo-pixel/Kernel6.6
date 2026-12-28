@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - remediation/6.6-rosemary
     paths-ignore:
       - 'reports/**'
       - 'TODO.md'
@@ -83,6 +84,19 @@ jobs:
           test -f work/upstream/kernel-6.6/kernel_device_modules-6.6/Kconfig.ext
           test -f work/upstream/kernel-6.6/mediatek_modules/connectivity/common/Kbuild
           test -f work/upstream/kernel-6.6/KernelSU-Next/kernel/Kconfig
+
+      - name: Apply reviewed remediation patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/apply-remediation-patches.sh 2>&1 | tee apply-patches.log
+          if [[ -f remediation-patches.sha256 ]]; then
+            {
+              echo
+              echo "Applied remediation patches:"
+              cat remediation-patches.sha256
+            } | tee -a work/source-manifest.txt
+          fi
 
       - name: Restore compiler cache
         uses: actions/cache/restore@v4
@@ -193,6 +207,8 @@ jobs:
             validation-status.txt
             ccache-stats.txt
             clone.log
+            apply-patches.log
+            remediation-patches.sha256
             toolchain.txt
             artifacts.sha256
             artifacts/
@@ -206,7 +222,7 @@ jobs:
           REPORT_DIR="$RUNNER_TEMP/ci-report"
           rm -rf "$REPORT_DIR"
           mkdir -p "$REPORT_DIR/latest"
-          for f in build.log build-header.txt build-status.txt validation.txt validation-status.txt ccache-stats.txt clone.log toolchain.txt artifacts.sha256 work/source-manifest.txt; do
+          for f in build.log build-header.txt build-status.txt validation.txt validation-status.txt ccache-stats.txt clone.log apply-patches.log remediation-patches.sha256 toolchain.txt artifacts.sha256 work/source-manifest.txt; do
             if [[ -f "$f" ]]; then
               cp -f "$f" "$REPORT_DIR/latest/"
             fi

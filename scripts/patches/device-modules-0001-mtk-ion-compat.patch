@@ -1,0 +1,2124 @@
+diff --git a/drivers/dma-buf/heaps/Kconfig b/drivers/dma-buf/heaps/Kconfig
+index b773084..745fd17 100644
+--- a/drivers/dma-buf/heaps/Kconfig
++++ b/drivers/dma-buf/heaps/Kconfig
+@@ -41,3 +41,12 @@ config DMABUF_LEGACY_TEST
+ 	  This config is for legacy chip to skip new chip only case.
+ 	  If you are sure the chip not support the dmabuf secure test, say Y to
+ 	  skip the case. If in doubt, say N.
++
++config MTK_ION_COMPAT
++	bool "Legacy MediaTek ION (/dev/ion) compatibility"
++	depends on ARM64 && DMABUF_HEAPS && DEVICE_MODULES_DMABUF_HEAPS_SYSTEM && MTK_TRUSTED_MEMORY_SUBSYSTEM && !GRT_HYPERVISOR
++	help
++	  Build a legacy MediaTek ION /dev/ion ioctl ABI compatibility driver
++	  on top of the MediaTek DMA-BUF heaps.  Allocations are backed by
++	  real registered heap buffers; unsupported legacy heaps and commands
++	  return explicit errors instead of being emulated.
+diff --git a/drivers/dma-buf/heaps/Makefile b/drivers/dma-buf/heaps/Makefile
+index 494e3f5..deda1e8 100644
+--- a/drivers/dma-buf/heaps/Makefile
++++ b/drivers/dma-buf/heaps/Makefile
+@@ -24,4 +24,5 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/
+ ifndef CONFIG_GRT_HYPERVISOR
+ obj-$(CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM)	+= mtk_sec_heap.o
+ endif
++obj-$(CONFIG_MTK_ION_COMPAT) += mtk_ion_compat.o
+ obj-$(CONFIG_DMABUF_HEAPS_DEBUG) += mtk_heap_debug.o
+diff --git a/drivers/dma-buf/heaps/mtk_ion_compat.c b/drivers/dma-buf/heaps/mtk_ion_compat.c
+new file mode 100644
+index 0000000..a764f26
+--- /dev/null
++++ b/drivers/dma-buf/heaps/mtk_ion_compat.c
+@@ -0,0 +1,2091 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Legacy MediaTek ION (/dev/ion) compatibility driver for Linux 6.6.
++ *
++ * The MTK 4.19 vendor stack (libion_mtk / gralloc / camera / codec) uses
++ * the legacy ION ioctl ABI.  This driver exposes that ABI on top of the
++ * real 6.6 MTK DMA-BUF heaps.  Every allocation is a genuine dma-buf from
++ * an existing heap; unsupported heaps and commands fail explicitly instead
++ * of being emulated with fake data or mapped to an ordinary heap.
++ */
++
++#include <linux/bits.h>
++#include <linux/build_bug.h>
++#ifdef CONFIG_COMPAT
++#include <linux/compat.h>
++#endif
++#include <linux/dma-buf.h>
++#include <linux/dma-direction.h>
++#include <linux/dma-heap.h>
++#include <linux/fdtable.h>
++#include <linux/fs.h>
++#include <linux/idr.h>
++#include <linux/ioctl.h>
++#include <linux/iosys-map.h>
++#include <linux/kernel.h>
++#include <linux/log2.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/sched.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/stddef.h>
++#include <linux/string.h>
++#include <linux/types.h>
++#include <linux/uaccess.h>
++
++#include <asm/cacheflush.h>
++
++#include "mtk_heap.h"
++
++/*
++ * Declared in mtk_page_pool.h, which also defines file-scope arrays that
++ * would trigger unused-variable warnings in this translation unit.
++ */
++long mtk_dmabuf_page_pool_size(struct dma_heap *heap);
++
++#define ION_COMPAT_ABI_VERSION		2
++#define ION_COMPAT_DBG_NAME_LEN		48
++#define ION_COMPAT_MAX_ALLOC_LEN	(1024ULL * 1024ULL * 1024ULL)
++
++/* Legacy MTK heap ids (enum ion_heap_type in mtk_ion.h). */
++#define ION_LEGACY_HEAP_SYSTEM		0
++#define ION_LEGACY_HEAP_MULTIMEDIA	10
++#define ION_LEGACY_HEAP_CAMERA		12
++#define ION_LEGACY_HEAP_MULTIMEDIA_SEC	13
++#define ION_LEGACY_HEAP_PROT		16
++#define ION_LEGACY_HEAP_2D_FR		17
++#define ION_LEGACY_HEAP_WFD		18
++
++/* Flags and heap ids above come from MTK's 4.19 mtk_ion.h. */
++
++/* Legacy flags used by the compat layer. */
++#define ION_LEGACY_FLAG_CACHED		(1U << 0)
++#define ION_LEGACY_FLAG_MM_INIT_ZERO	(1U << 16)
++
++/* Custom ioctl commands (enum ION_CMDS in ion_drv.h). */
++#define ION_CMD_SYSTEM			0
++#define ION_CMD_MULTIMEDIA		1
++
++/* System custom commands (enum ION_SYS_CMDS). */
++#define ION_SYS_CACHE_SYNC		0
++#define ION_SYS_GET_PHYS		1
++#define ION_SYS_SET_CLIENT_NAME		4
++
++/* Multimedia custom commands (enum ION_MM_CMDS). */
++#define ION_MM_CONFIG_BUFFER		0
++#define ION_MM_SET_DEBUG_INFO		1
++#define ION_MM_GET_DEBUG_INFO		2
++#define ION_MM_SET_SF_BUF_INFO		3
++#define ION_MM_GET_SF_BUF_INFO		4
++#define ION_MM_CONFIG_BUFFER_EXT	5
++#define ION_MM_ACQ_CACHE_POOL		6
++#define ION_MM_QRY_CACHE_POOL		7
++#define ION_MM_GET_IOVA			8
++#define ION_MM_GET_IOVA_EXT		9
++
++/* Cache sync types (enum ION_CACHE_SYNC_TYPE). */
++#define ION_CACHE_CLEAN_BY_RANGE	0
++#define ION_CACHE_INVALID_BY_RANGE	1
++#define ION_CACHE_FLUSH_BY_RANGE	2
++#define ION_CACHE_CLEAN_BY_RANGE_USE_PA	3
++#define ION_CACHE_INVALID_BY_RANGE_USE_PA 4
++#define ION_CACHE_FLUSH_BY_RANGE_USE_PA	5
++
++/*
++ * Userspace ABI structures.  These are reproduced locally instead of using
++ * any uapi ion header so the exact 4.19/MTK layout is pinned down by the
++ * static asserts below.
++ */
++
++/* Native (64-bit) legacy ION_IOC_ALLOC payload: 32 bytes. */
++struct ion_alloc_native {
++	u64 len;
++	u64 align;
++	u32 heap_id_mask;
++	u32 flags;
++	s32 handle;
++	u32 __pad;
++};
++
++/* Compat (32-bit) legacy ION_IOC_ALLOC payload: 20 bytes. */
++struct ion_alloc_compat {
++	u32 len;
++	u32 align;
++	u32 heap_id_mask;
++	u32 flags;
++	s32 handle;
++};
++
++/* Modern ION_IOC_NEW_ALLOC payload: 24 bytes on both ABIs. */
++struct ion_new_alloc_data {
++	u64 len;
++	u32 heap_id_mask;
++	u32 flags;
++	u32 fd;
++	u32 unused;
++};
++
++struct ion_fd_data {
++	s32 handle;
++	s32 fd;
++};
++
++struct ion_handle_data {
++	s32 handle;
++};
++
++struct ion_custom_data_native {
++	u32 cmd;
++	u32 __pad;
++	u64 arg;
++};
++
++struct ion_custom_data_compat {
++	u32 cmd;
++	u32 arg;
++};
++
++struct ion_heap_data {
++	char name[32];
++	u32 type;
++	u32 heap_id;
++	u32 reserved0;
++	u32 reserved1;
++	u32 reserved2;
++};
++
++struct ion_heap_query {
++	u32 cnt;
++	u32 reserved0;
++	u64 heaps;
++	u32 reserved1;
++	u32 reserved2;
++};
++
++/* Native ion_sys_data (120 bytes). */
++struct ion_sys_cache_sync_native {
++	s32 handle;
++	u32 __pad;
++	u64 va;
++	u32 size;
++	u32 sync_type;
++	u64 iova;
++};
++
++struct ion_sys_get_phys_native {
++	s32 handle;
++	u32 __pad;
++	u64 phy_addr;
++	u64 len;
++};
++
++struct ion_sys_get_client_native {
++	u32 client;
++};
++
++struct ion_sys_client_name {
++	char name[ION_COMPAT_DBG_NAME_LEN];
++};
++
++struct ion_sys_dma_native {
++	s32 handle;
++	u32 __pad;
++	u64 va;
++	u32 size;
++	u32 dma_type;
++	u32 dma_dir;
++	u32 __pad2;
++};
++
++struct ion_sys_record_native {
++	s32 group_id;
++	s32 pid;
++	u32 action;
++	u32 address_type;
++	u32 address;
++	u32 length;
++	u32 backtrace[10];
++	u32 backtrace_num;
++	u32 __pad;
++	u64 handle;
++	u64 client;
++	u64 buffer;
++	u64 file;
++	s32 fd;
++	u32 __pad2;
++};
++
++union ion_sys_union_native {
++	struct ion_sys_cache_sync_native cache_sync;
++	struct ion_sys_get_phys_native get_phys;
++	struct ion_sys_get_client_native get_client;
++	struct ion_sys_client_name client_name;
++	struct ion_sys_record_native record;
++	struct ion_sys_dma_native dma;
++};
++
++struct ion_sys_data_native {
++	u32 sys_cmd;
++	u32 __pad;
++	union ion_sys_union_native u;
++};
++
++/* Compat ion_sys_data (96 bytes). */
++struct ion_sys_cache_sync_compat {
++	s32 handle;
++	u32 va;
++	u32 size;
++	u32 sync_type;
++	u64 iova;
++};
++
++struct ion_sys_get_phys_compat {
++	s32 handle;
++	u32 phy_addr;
++	u32 len;
++};
++
++struct ion_sys_get_client_compat {
++	u32 client;
++};
++
++struct ion_sys_dma_compat {
++	s32 handle;
++	u32 va;
++	u32 size;
++	u32 dma_type;
++	u32 dma_dir;
++};
++
++struct ion_sys_record_compat {
++	s32 group_id;
++	s32 pid;
++	u32 action;
++	u32 address_type;
++	u32 address;
++	u32 length;
++	u32 backtrace[10];
++	u32 backtrace_num;
++	u32 handle;
++	u32 client;
++	u32 buffer;
++	u32 file;
++	s32 fd;
++};
++
++union ion_sys_union_compat {
++	struct ion_sys_cache_sync_compat cache_sync;
++	struct ion_sys_get_phys_compat get_phys;
++	struct ion_sys_get_client_compat get_client;
++	struct ion_sys_client_name client_name;
++	struct ion_sys_record_compat record;
++	struct ion_sys_dma_compat dma;
++};
++
++struct ion_sys_data_compat {
++	u32 sys_cmd;
++	u32 __pad;
++	union ion_sys_union_compat u;
++};
++
++/* Native ion_mm_data (80 bytes). */
++struct ion_mm_debug_native {
++	s32 handle;
++	u32 __pad;
++	char dbg_name[ION_COMPAT_DBG_NAME_LEN];
++	u32 value1;
++	u32 value2;
++	u32 value3;
++	u32 value4;
++};
++
++struct ion_mm_config_native {
++	s32 handle;
++	u32 __pad;
++	s32 module_id;
++	u32 security;
++	u32 coherent;
++	u32 reserve_start;
++	u32 reserve_end;
++	u32 __pad2;
++};
++
++struct ion_mm_get_iova_native {
++	s32 handle;
++	u32 __pad;
++	s32 module_id;
++	u32 security;
++	u32 coherent;
++	u32 reserve_start;
++	u32 reserve_end;
++	u32 __pad2;
++	u64 phy_addr;
++	u64 len;
++};
++
++struct ion_mm_pool_native {
++	u64 len;
++	u64 align;
++	u32 heap_id_mask;
++	u32 flags;
++	u32 ret;
++	u32 __pad;
++};
++
++union ion_mm_union_native {
++	struct ion_mm_debug_native debug;
++	struct ion_mm_config_native config;
++	struct ion_mm_pool_native pool;
++	struct ion_mm_get_iova_native get_iova;
++};
++
++struct ion_mm_data_native {
++	u32 mm_cmd;
++	u32 __pad;
++	union ion_mm_union_native u;
++};
++
++/* Compat ion_mm_data (80 bytes, different member offsets). */
++struct ion_mm_debug_compat {
++	s32 handle;
++	char dbg_name[ION_COMPAT_DBG_NAME_LEN];
++	u32 value1;
++	u32 value2;
++	u32 value3;
++	u32 value4;
++};
++
++struct ion_mm_config_compat {
++	s32 handle;
++	s32 module_id;
++	u32 security;
++	u32 coherent;
++	u32 reserve_start;
++	u32 reserve_end;
++};
++
++struct ion_mm_get_iova_compat {
++	s32 handle;
++	s32 module_id;
++	u32 security;
++	u32 coherent;
++	u32 reserve_start;
++	u32 reserve_end;
++	u64 phy_addr;
++	u32 len;
++	u32 __pad;
++};
++
++struct ion_mm_pool_compat {
++	u32 len;
++	u32 align;
++	u32 heap_id_mask;
++	u32 flags;
++	u32 ret;
++};
++
++union ion_mm_union_compat {
++	struct ion_mm_debug_compat debug;
++	struct ion_mm_config_compat config;
++	struct ion_mm_pool_compat pool;
++	struct ion_mm_get_iova_compat get_iova;
++};
++
++struct ion_mm_data_compat {
++	u32 mm_cmd;
++	u32 __pad;
++	union ion_mm_union_compat u;
++};
++
++#define ION_IOC_MAGIC 'I'
++
++#define ION_IOC_LEGACY_ALLOC_NATIVE \
++	_IOWR(ION_IOC_MAGIC, 0, struct ion_alloc_native)
++#define ION_IOC_LEGACY_ALLOC_COMPAT \
++	_IOWR(ION_IOC_MAGIC, 0, struct ion_alloc_compat)
++#define ION_IOC_NEW_ALLOC \
++	_IOWR(ION_IOC_MAGIC, 0, struct ion_new_alloc_data)
++#define ION_IOC_FREE \
++	_IOWR(ION_IOC_MAGIC, 1, struct ion_handle_data)
++#define ION_IOC_MAP \
++	_IOWR(ION_IOC_MAGIC, 2, struct ion_fd_data)
++#define ION_IOC_SHARE \
++	_IOWR(ION_IOC_MAGIC, 4, struct ion_fd_data)
++#define ION_IOC_IMPORT \
++	_IOWR(ION_IOC_MAGIC, 5, struct ion_fd_data)
++#define ION_IOC_CUSTOM_NATIVE \
++	_IOWR(ION_IOC_MAGIC, 6, struct ion_custom_data_native)
++#define ION_IOC_CUSTOM_COMPAT \
++	_IOWR(ION_IOC_MAGIC, 6, struct ion_custom_data_compat)
++#define ION_IOC_SYNC \
++	_IOWR(ION_IOC_MAGIC, 7, struct ion_fd_data)
++#define ION_IOC_HEAP_QUERY \
++	_IOWR(ION_IOC_MAGIC, 8, struct ion_heap_query)
++#define ION_IOC_ABI_VERSION \
++	_IOR(ION_IOC_MAGIC, 9, u32)
++
++/* Compile-time ABI layout/ioctl-number checks. */
++static_assert(sizeof(struct ion_alloc_native) == 32);
++static_assert(offsetof(struct ion_alloc_native, align) == 8);
++static_assert(offsetof(struct ion_alloc_native, heap_id_mask) == 16);
++static_assert(offsetof(struct ion_alloc_native, flags) == 20);
++static_assert(offsetof(struct ion_alloc_native, handle) == 24);
++static_assert(sizeof(struct ion_alloc_compat) == 20);
++static_assert(offsetof(struct ion_alloc_compat, align) == 4);
++static_assert(offsetof(struct ion_alloc_compat, heap_id_mask) == 8);
++static_assert(offsetof(struct ion_alloc_compat, handle) == 16);
++static_assert(sizeof(struct ion_new_alloc_data) == 24);
++static_assert(offsetof(struct ion_new_alloc_data, heap_id_mask) == 8);
++static_assert(offsetof(struct ion_new_alloc_data, fd) == 16);
++static_assert(sizeof(struct ion_fd_data) == 8);
++static_assert(sizeof(struct ion_handle_data) == 4);
++static_assert(sizeof(struct ion_custom_data_native) == 16);
++static_assert(offsetof(struct ion_custom_data_native, arg) == 8);
++static_assert(sizeof(struct ion_custom_data_compat) == 8);
++static_assert(sizeof(struct ion_heap_data) == 52);
++static_assert(sizeof(struct ion_heap_query) == 24);
++
++static_assert(sizeof(struct ion_sys_cache_sync_native) == 32);
++static_assert(offsetof(struct ion_sys_cache_sync_native, va) == 8);
++static_assert(offsetof(struct ion_sys_cache_sync_native, size) == 16);
++static_assert(offsetof(struct ion_sys_cache_sync_native, iova) == 24);
++static_assert(sizeof(struct ion_sys_get_phys_native) == 24);
++static_assert(offsetof(struct ion_sys_get_phys_native, phy_addr) == 8);
++static_assert(offsetof(struct ion_sys_get_phys_native, len) == 16);
++static_assert(sizeof(struct ion_sys_dma_native) == 32);
++static_assert(sizeof(struct ion_sys_record_native) == 112);
++static_assert(offsetof(struct ion_sys_record_native, backtrace_num) == 64);
++static_assert(offsetof(struct ion_sys_record_native, handle) == 72);
++static_assert(offsetof(struct ion_sys_record_native, fd) == 104);
++static_assert(sizeof(union ion_sys_union_native) == 112);
++static_assert(sizeof(struct ion_sys_data_native) == 120);
++static_assert(offsetof(struct ion_sys_data_native, u) == 8);
++
++static_assert(sizeof(struct ion_sys_cache_sync_compat) == 24);
++static_assert(offsetof(struct ion_sys_cache_sync_compat, va) == 4);
++static_assert(offsetof(struct ion_sys_cache_sync_compat, size) == 8);
++static_assert(offsetof(struct ion_sys_cache_sync_compat, sync_type) == 12);
++static_assert(offsetof(struct ion_sys_cache_sync_compat, iova) == 16);
++static_assert(sizeof(struct ion_sys_get_phys_compat) == 12);
++static_assert(sizeof(struct ion_sys_dma_compat) == 20);
++static_assert(sizeof(struct ion_sys_record_compat) == 88);
++static_assert(offsetof(struct ion_sys_record_compat, handle) == 68);
++static_assert(offsetof(struct ion_sys_record_compat, fd) == 84);
++static_assert(sizeof(union ion_sys_union_compat) == 88);
++static_assert(sizeof(struct ion_sys_data_compat) == 96);
++static_assert(offsetof(struct ion_sys_data_compat, u) == 8);
++
++static_assert(sizeof(struct ion_mm_debug_native) == 72);
++static_assert(offsetof(struct ion_mm_debug_native, dbg_name) == 8);
++static_assert(offsetof(struct ion_mm_debug_native, value1) == 56);
++static_assert(sizeof(struct ion_mm_config_native) == 32);
++static_assert(offsetof(struct ion_mm_config_native, module_id) == 8);
++static_assert(sizeof(struct ion_mm_get_iova_native) == 48);
++static_assert(offsetof(struct ion_mm_get_iova_native, phy_addr) == 32);
++static_assert(offsetof(struct ion_mm_get_iova_native, len) == 40);
++static_assert(sizeof(struct ion_mm_pool_native) == 32);
++static_assert(offsetof(struct ion_mm_pool_native, ret) == 24);
++static_assert(sizeof(union ion_mm_union_native) == 72);
++static_assert(sizeof(struct ion_mm_data_native) == 80);
++static_assert(offsetof(struct ion_mm_data_native, u) == 8);
++
++static_assert(sizeof(struct ion_mm_debug_compat) == 68);
++static_assert(offsetof(struct ion_mm_debug_compat, dbg_name) == 4);
++static_assert(offsetof(struct ion_mm_debug_compat, value1) == 52);
++static_assert(sizeof(struct ion_mm_config_compat) == 24);
++static_assert(sizeof(struct ion_mm_get_iova_compat) == 40);
++static_assert(offsetof(struct ion_mm_get_iova_compat, phy_addr) == 24);
++static_assert(offsetof(struct ion_mm_get_iova_compat, len) == 32);
++static_assert(sizeof(struct ion_mm_pool_compat) == 20);
++static_assert(offsetof(struct ion_mm_pool_compat, ret) == 16);
++static_assert(sizeof(union ion_mm_union_compat) == 72);
++static_assert(sizeof(struct ion_mm_data_compat) == 80);
++static_assert(offsetof(struct ion_mm_data_compat, u) == 8);
++
++static_assert(ION_IOC_LEGACY_ALLOC_NATIVE == 0xc0204900u);
++static_assert(ION_IOC_LEGACY_ALLOC_COMPAT == 0xc0144900u);
++static_assert(ION_IOC_NEW_ALLOC == 0xc0184900u);
++static_assert(ION_IOC_FREE == 0xc0044901u);
++static_assert(ION_IOC_MAP == 0xc0084902u);
++static_assert(ION_IOC_SHARE == 0xc0084904u);
++static_assert(ION_IOC_IMPORT == 0xc0084905u);
++static_assert(ION_IOC_CUSTOM_NATIVE == 0xc0104906u);
++static_assert(ION_IOC_CUSTOM_COMPAT == 0xc0084906u);
++static_assert(ION_IOC_SYNC == 0xc0084907u);
++static_assert(ION_IOC_HEAP_QUERY == 0xc0184908u);
++static_assert(ION_IOC_ABI_VERSION == 0x80044909u);
++
++enum ion_compat_heap_kind {
++	ION_COMPAT_KIND_SYSTEM,
++	ION_COMPAT_KIND_MM,
++	ION_COMPAT_KIND_SEC,
++};
++
++struct ion_compat_client {
++	struct mutex lock;
++	struct idr idr;
++	char dbg_name[ION_COMPAT_DBG_NAME_LEN];
++	pid_t pid;
++};
++
++struct ion_compat_handle {
++	struct dma_buf *dmabuf;
++	unsigned int user_refs;
++	int id;
++	enum ion_compat_heap_kind kind;
++	s32 dbg_handle;
++	char dbg_name[ION_COMPAT_DBG_NAME_LEN];
++	u32 value1;
++	u32 value2;
++	u32 value3;
++	u32 value4;
++};
++
++struct ion_compat_heap_map {
++	int id;
++	enum ion_compat_heap_kind kind;
++	const char *cached_name;
++	const char *uncached_name;
++	const char *aligned_name;
++};
++
++/*
++ * Ordered by descending legacy heap id: this mirrors the 4.19 plist
++ * priority (plist priority -heap->id) for multi-bit heap masks.
++ */
++static const struct ion_compat_heap_map ion_compat_heap_maps[] = {
++	{
++		.id = ION_LEGACY_HEAP_WFD,
++		.kind = ION_COMPAT_KIND_SEC,
++		.cached_name = "mtk_wfd_region",
++		.aligned_name = "mtk_wfd_region-aligned",
++	},
++	{
++		.id = ION_LEGACY_HEAP_2D_FR,
++		.kind = ION_COMPAT_KIND_SEC,
++		.cached_name = "mtk_2d_fr_region",
++		.aligned_name = "mtk_2d_fr_region-aligned",
++	},
++	{
++		.id = ION_LEGACY_HEAP_PROT,
++		.kind = ION_COMPAT_KIND_SEC,
++		.cached_name = "mtk_prot_region",
++		.aligned_name = "mtk_prot_region-aligned",
++	},
++	{
++		.id = ION_LEGACY_HEAP_MULTIMEDIA_SEC,
++		.kind = ION_COMPAT_KIND_SEC,
++		.cached_name = "mtk_svp_region",
++		.aligned_name = "mtk_svp_region-aligned",
++	},
++	{
++		.id = ION_LEGACY_HEAP_CAMERA,
++		.kind = ION_COMPAT_KIND_MM,
++		.cached_name = "mtk_mm",
++		.uncached_name = "mtk_mm-uncached",
++	},
++	{
++		.id = ION_LEGACY_HEAP_MULTIMEDIA,
++		.kind = ION_COMPAT_KIND_MM,
++		.cached_name = "mtk_mm",
++		.uncached_name = "mtk_mm-uncached",
++	},
++	{
++		.id = ION_LEGACY_HEAP_SYSTEM,
++		.kind = ION_COMPAT_KIND_SYSTEM,
++		.cached_name = "system",
++		.uncached_name = "system-uncached",
++	},
++};
++
++struct ion_compat_visible_heap {
++	u32 id;
++	u32 type;
++	const char *name;
++	const char *kernel_name;
++	const char *alt_kernel_name;
++};
++
++/*
++ * 4.19 ion_query_heaps() only exposes heap ids <= 10 or id 12.  Report
++ * the legacy names/types for the 6.6 heaps that actually back those ids.
++ * Order is descending heap id (4.19 plist order).
++ */
++static const struct ion_compat_visible_heap ion_compat_visible_heaps[] = {
++	{
++		.id = ION_LEGACY_HEAP_CAMERA,
++		.type = ION_LEGACY_HEAP_MULTIMEDIA,
++		.name = "ion_mm_heap_for_camera",
++		.kernel_name = "mtk_mm",
++		.alt_kernel_name = "mtk_mm-uncached",
++	},
++	{
++		.id = ION_LEGACY_HEAP_MULTIMEDIA,
++		.type = ION_LEGACY_HEAP_MULTIMEDIA,
++		.name = "ion_mm_heap",
++		.kernel_name = "mtk_mm",
++		.alt_kernel_name = "mtk_mm-uncached",
++	},
++	{
++		.id = ION_LEGACY_HEAP_SYSTEM,
++		.type = ION_LEGACY_HEAP_SYSTEM,
++		.name = "ion_system_heap",
++		.kernel_name = "system",
++		.alt_kernel_name = "system-uncached",
++	},
++};
++
++static struct ion_compat_handle *
++ion_compat_lookup_locked(struct ion_compat_client *client, s32 id)
++{
++	if (id <= 0)
++		return NULL;
++	return idr_find(&client->idr, (unsigned long)id);
++}
++
++static bool ion_compat_heap_exists(const char *name, const char *alt_name)
++{
++	struct dma_heap *heap;
++
++	heap = dma_heap_find(name);
++	if (heap) {
++		dma_heap_put(heap);
++		return true;
++	}
++	if (alt_name) {
++		heap = dma_heap_find(alt_name);
++		if (heap) {
++			dma_heap_put(heap);
++			return true;
++		}
++	}
++	return false;
++}
++
++static struct dma_buf *
++ion_compat_alloc_dmabuf(u64 len, u64 align, u32 heap_id_mask, u32 flags,
++			enum ion_compat_heap_kind *out_kind)
++{
++	const char *heap_name;
++	struct dma_buf *dmabuf;
++	long last_err = -ENODEV;
++	u32 mask = heap_id_mask;
++	size_t i;
++
++	if (mask == ~0U)
++		mask = 1U << ION_LEGACY_HEAP_MULTIMEDIA;
++
++	len = PAGE_ALIGN(len);
++	if (!len)
++		return ERR_PTR(-EINVAL);
++	if (len > ION_COMPAT_MAX_ALLOC_LEN)
++		return ERR_PTR(-ENOMEM);
++
++	for (i = 0; i < ARRAY_SIZE(ion_compat_heap_maps); i++) {
++		const struct ion_compat_heap_map *map =
++			&ion_compat_heap_maps[i];
++		struct dma_heap *heap;
++
++		if (!(mask & BIT(map->id)))
++			continue;
++
++		if (map->kind == ION_COMPAT_KIND_SEC) {
++			/*
++			 * 6.6 mtk_sec_heap only has trusted_mem_api_alloc
++			 * (clean=0); it cannot honour INIT_ZERO.  Fail this
++			 * heap explicitly instead of silently ignoring the
++			 * flag or falling back to a non-secure heap.  Other
++			 * matching heaps in the mask are still tried, as in
++			 * 4.19 __ion_alloc().
++			 */
++			if (flags & ION_LEGACY_FLAG_MM_INIT_ZERO) {
++				last_err = -EOPNOTSUPP;
++				continue;
++			}
++			if (align > PAGE_SIZE) {
++				if (align > SZ_1M || !is_power_of_2(align)) {
++					last_err = -EINVAL;
++					continue;
++				}
++				heap_name = map->aligned_name;
++			} else {
++				heap_name = map->cached_name;
++			}
++		} else {
++			/* 4.19 system/mm heaps reject align > PAGE_SIZE. */
++			if (align > PAGE_SIZE) {
++				last_err = -EINVAL;
++				continue;
++			}
++			/* 4.19 system/mm heaps check totalram_pages / 2. */
++			if (len / PAGE_SIZE > totalram_pages() / 2) {
++				last_err = -ENOMEM;
++				continue;
++			}
++			heap_name = (flags & ION_LEGACY_FLAG_CACHED) ?
++				map->cached_name : map->uncached_name;
++		}
++
++		heap = dma_heap_find(heap_name);
++		if (!heap) {
++			last_err = -ENODEV;
++			continue;
++		}
++
++		dmabuf = dma_heap_buffer_alloc(heap, len,
++					       O_RDWR | O_CLOEXEC, 0);
++		dma_heap_put(heap);
++		if (!IS_ERR(dmabuf)) {
++			*out_kind = map->kind;
++			return dmabuf;
++		}
++		last_err = PTR_ERR(dmabuf);
++	}
++
++	return ERR_PTR(last_err);
++}
++
++static long ion_compat_alloc_legacy(struct ion_compat_client *client,
++				    u64 len, u64 align, u32 heap_id_mask,
++				    u32 flags, s32 *out_handle)
++{
++	struct ion_compat_handle *handle;
++	struct dma_buf *dmabuf;
++	enum ion_compat_heap_kind kind;
++	int id;
++
++	dmabuf = ion_compat_alloc_dmabuf(len, align, heap_id_mask, flags,
++					 &kind);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++
++	handle = kzalloc(sizeof(*handle), GFP_KERNEL);
++	if (!handle) {
++		dma_buf_put(dmabuf);
++		return -ENOMEM;
++	}
++
++	handle->dmabuf = dmabuf;
++	handle->user_refs = 1;
++	handle->kind = kind;
++	handle->dbg_handle = 0;
++	strscpy(handle->dbg_name, "nothing", sizeof(handle->dbg_name));
++
++	mutex_lock(&client->lock);
++	id = idr_alloc(&client->idr, handle, 1, 0, GFP_KERNEL);
++	if (id >= 0)
++		handle->id = id;
++	mutex_unlock(&client->lock);
++
++	if (id < 0) {
++		kfree(handle);
++		dma_buf_put(dmabuf);
++		return id;
++	}
++
++	*out_handle = id;
++	return 0;
++}
++
++static long ion_compat_alloc_modern(u64 len, u32 heap_id_mask, u32 flags,
++				    int *out_fd)
++{
++	struct dma_buf *dmabuf;
++	enum ion_compat_heap_kind kind;
++	int fd;
++
++	dmabuf = ion_compat_alloc_dmabuf(len, 0, heap_id_mask, flags, &kind);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++
++	/* dma_buf_fd() consumes the allocation reference on success. */
++	fd = dma_buf_fd(dmabuf, O_RDWR | O_CLOEXEC);
++	if (fd < 0) {
++		dma_buf_put(dmabuf);
++		return fd;
++	}
++	*out_fd = fd;
++	return 0;
++}
++
++static long ion_compat_free_handle(struct ion_compat_client *client, s32 id)
++{
++	struct ion_compat_handle *handle;
++	long ret = 0;
++
++	if (id <= 0)
++		return -EINVAL;
++
++	mutex_lock(&client->lock);
++	handle = idr_find(&client->idr, (unsigned long)id);
++	if (!handle) {
++		mutex_unlock(&client->lock);
++		return -EINVAL;
++	}
++
++	if (handle->user_refs == 0) {
++		mutex_unlock(&client->lock);
++		return -EINVAL;
++	}
++
++	if (--handle->user_refs != 0) {
++		mutex_unlock(&client->lock);
++		return 0;
++	}
++
++	idr_remove(&client->idr, (unsigned long)id);
++	mutex_unlock(&client->lock);
++
++	dma_buf_put(handle->dmabuf);
++	kfree(handle);
++	return ret;
++}
++
++static long ion_compat_create_fd_from_handle(struct ion_compat_client *client,
++					     s32 handle_id, s32 *out_fd,
++					     bool *valid)
++{
++	struct ion_compat_handle *handle;
++	struct dma_buf *dmabuf;
++	int fd;
++
++	mutex_lock(&client->lock);
++	handle = ion_compat_lookup_locked(client, handle_id);
++	if (!handle) {
++		mutex_unlock(&client->lock);
++		*valid = false;
++		return -EINVAL;
++	}
++	*valid = true;
++	dmabuf = handle->dmabuf;
++	get_dma_buf(dmabuf);
++	mutex_unlock(&client->lock);
++
++	/* dma_buf_fd() consumes our extra reference on success. */
++	fd = dma_buf_fd(dmabuf, O_CLOEXEC);
++	if (fd < 0) {
++		dma_buf_put(dmabuf);
++		return fd;
++	}
++	*out_fd = fd;
++	return 0;
++}
++
++static long ion_compat_import(struct ion_compat_client *client, s32 fd,
++			      s32 *out_handle)
++{
++	struct ion_compat_handle *handle, *found;
++	struct dma_buf *dmabuf;
++	enum ion_compat_heap_kind kind;
++	int id, ret = 0;
++
++	dmabuf = dma_buf_get(fd);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++
++	if (is_system_heap_dmabuf(dmabuf))
++		kind = ION_COMPAT_KIND_SYSTEM;
++	else if (is_mtk_mm_heap_dmabuf(dmabuf))
++		kind = ION_COMPAT_KIND_MM;
++	else if (is_mtk_sec_heap_dmabuf(dmabuf))
++		kind = ION_COMPAT_KIND_SEC;
++	else {
++		dma_buf_put(dmabuf);
++		return -EINVAL;
++	}
++
++	handle = kzalloc(sizeof(*handle), GFP_KERNEL);
++	if (!handle) {
++		dma_buf_put(dmabuf);
++		return -ENOMEM;
++	}
++	handle->dmabuf = dmabuf;
++	handle->user_refs = 1;
++	handle->kind = kind;
++	handle->dbg_handle = 0;
++	strscpy(handle->dbg_name, "nothing", sizeof(handle->dbg_name));
++
++	mutex_lock(&client->lock);
++	found = NULL;
++	id = 0;
++	idr_for_each_entry(&client->idr, found, id) {
++		if (found->dmabuf == dmabuf)
++			break;
++	}
++	if (found) {
++		if (found->user_refs == UINT_MAX) {
++			ret = -EOVERFLOW;
++		} else {
++			found->user_refs++;
++			*out_handle = found->id;
++		}
++		mutex_unlock(&client->lock);
++		kfree(handle);
++		dma_buf_put(dmabuf);
++		return ret;
++	}
++
++	id = idr_alloc(&client->idr, handle, 1, 0, GFP_KERNEL);
++	if (id >= 0)
++		handle->id = id;
++	mutex_unlock(&client->lock);
++
++	if (id < 0) {
++		kfree(handle);
++		dma_buf_put(dmabuf);
++		return id;
++	}
++
++	*out_handle = id;
++	return 0;
++}
++
++static bool ion_compat_is_mtk_dmabuf(const struct dma_buf *dmabuf)
++{
++	return is_system_heap_dmabuf(dmabuf) ||
++	       is_mtk_mm_heap_dmabuf(dmabuf) ||
++	       is_mtk_sec_heap_dmabuf(dmabuf);
++}
++
++static long ion_compat_cache_op_vmap(struct dma_buf *dmabuf,
++				     unsigned long offset, size_t size,
++				     u32 sync_type)
++{
++	struct iosys_map map;
++	unsigned long start, end;
++	int ret;
++
++	if (offset > dmabuf->size || size > dmabuf->size - offset)
++		return -EINVAL;
++
++	ret = dma_buf_vmap_unlocked(dmabuf, &map);
++	if (ret) {
++		pr_info("mtk_ion_compat: vmap for cache sync failed: %d\n",
++			ret);
++		return -ENOMEM;
++	}
++	if (map.is_iomem || !map.vaddr) {
++		dma_buf_vunmap_unlocked(dmabuf, &map);
++		return -EOPNOTSUPP;
++	}
++
++	start = (unsigned long)map.vaddr + offset;
++	end = start + size;
++	switch (sync_type) {
++	case ION_CACHE_CLEAN_BY_RANGE:
++		dcache_clean_poc(start, end);
++		break;
++	case ION_CACHE_INVALID_BY_RANGE:
++		dcache_inval_poc(start, end);
++		break;
++	case ION_CACHE_FLUSH_BY_RANGE:
++		dcache_clean_inval_poc(start, end);
++		break;
++	default:
++		break;
++	}
++	dma_buf_vunmap_unlocked(dmabuf, &map);
++	return 0;
++}
++
++static int ion_compat_get_vma_dmabuf(unsigned long va, size_t size,
++				     struct dma_buf **out_dmabuf,
++				     unsigned long *out_offset)
++{
++	struct vm_area_struct *vma;
++	struct dma_buf *dmabuf;
++	unsigned long offset;
++	char data;
++
++	/* Mirrors 4.19 __ion_is_user_va() and ion_check_user_va(). */
++	if (!va || !size)
++		return -EFAULT;
++	if (va + size < va)
++		return -EFAULT;
++	if (va >= TASK_SIZE)
++		return -EFAULT;
++	if (get_user(data, (char __user *)va) ||
++	    get_user(data, (char __user *)(va + size - 1)))
++		return -EFAULT;
++	if (!current->mm)
++		return -EFAULT;
++
++	mmap_read_lock(current->mm);
++	vma = find_vma(current->mm, va);
++	if (!vma || va < vma->vm_start || va + size > vma->vm_end) {
++		mmap_read_unlock(current->mm);
++		return -EFAULT;
++	}
++
++	/*
++	 * 4.19 checked that the VMA is backed by an ION dma-buf.  In 6.6
++	 * dma-buf VMAs use vma->vm_file (there is no ION exp_name), so get
++	 * the dmabuf from the file and verify it belongs to a supported MTK
++	 * heap.
++	 */
++	if (!vma->vm_file || !is_dma_buf_file(vma->vm_file)) {
++		mmap_read_unlock(current->mm);
++		return -EFAULT;
++	}
++	dmabuf = vma->vm_file->private_data;
++	if (!dmabuf || !ion_compat_is_mtk_dmabuf(dmabuf)) {
++		mmap_read_unlock(current->mm);
++		return -EFAULT;
++	}
++
++	if (vma->vm_pgoff > dmabuf->size >> PAGE_SHIFT) {
++		mmap_read_unlock(current->mm);
++		return -EFAULT;
++	}
++	offset = vma->vm_pgoff << PAGE_SHIFT;
++	if (offset > dmabuf->size ||
++	    va - vma->vm_start > dmabuf->size - offset) {
++		mmap_read_unlock(current->mm);
++		return -EFAULT;
++	}
++	offset += va - vma->vm_start;
++	if (size > dmabuf->size - offset) {
++		mmap_read_unlock(current->mm);
++		return -EFAULT;
++	}
++
++	get_dma_buf(dmabuf);
++	mmap_read_unlock(current->mm);
++
++	*out_dmabuf = dmabuf;
++	*out_offset = offset;
++	return 0;
++}
++
++/*
++ * ION_IOC_SYNC: legacy ion_sync_for_device() only performs the equivalent
++ * of dma_sync_sg_for_device(DMA_BIDIRECTIONAL), i.e. a cache clean/writeback
++ * for the device.  For 6.6 system/mm heaps, end_cpu_access() syncs attached
++ * devices/vmap users, and the explicit dcache_clean_poc() on the vmap alias
++ * cleans the CPU cache lines even when no device is attached (matching the
++ * unconditional 4.19 sg sync).  SEC buffers were a logged no-op returning 0
++ * in 4.19 and remain so here; other exporters are rejected with -EINVAL.
++ */
++static long ion_compat_sync_fd(s32 fd)
++{
++	struct dma_buf *dmabuf;
++	long ret;
++
++	dmabuf = dma_buf_get(fd);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++
++	if (!ion_compat_is_mtk_dmabuf(dmabuf)) {
++		dma_buf_put(dmabuf);
++		return -EINVAL;
++	}
++
++	if (is_mtk_sec_heap_dmabuf(dmabuf)) {
++		dma_buf_put(dmabuf);
++		return 0;
++	}
++
++	ret = dma_buf_end_cpu_access(dmabuf, DMA_BIDIRECTIONAL);
++	if (!ret)
++		ret = ion_compat_cache_op_vmap(dmabuf, 0, dmabuf->size,
++					       ION_CACHE_CLEAN_BY_RANGE);
++	dma_buf_put(dmabuf);
++	return ret;
++}
++
++static long ion_compat_query_heaps(struct ion_heap_query *query)
++{
++	struct ion_heap_data __user *buffer;
++	struct ion_heap_data hdata;
++	u32 i, cnt = 0, max_cnt;
++
++	buffer = u64_to_user_ptr(query->heaps);
++
++	if (!buffer) {
++		for (i = 0; i < ARRAY_SIZE(ion_compat_visible_heaps); i++) {
++			const struct ion_compat_visible_heap *vh =
++				&ion_compat_visible_heaps[i];
++
++			if (ion_compat_heap_exists(vh->kernel_name,
++						   vh->alt_kernel_name))
++				cnt++;
++		}
++		query->cnt = cnt;
++		return 0;
++	}
++
++	if (query->cnt == 0)
++		return -EINVAL;
++
++	max_cnt = query->cnt;
++	if (max_cnt > ARRAY_SIZE(ion_compat_visible_heaps))
++		max_cnt = ARRAY_SIZE(ion_compat_visible_heaps);
++
++	for (i = 0; i < ARRAY_SIZE(ion_compat_visible_heaps) && cnt < max_cnt;
++	     i++) {
++		const struct ion_compat_visible_heap *vh =
++			&ion_compat_visible_heaps[i];
++
++		if (!ion_compat_heap_exists(vh->kernel_name,
++					    vh->alt_kernel_name))
++			continue;
++
++		memset(&hdata, 0, sizeof(hdata));
++		strscpy(hdata.name, vh->name, sizeof(hdata.name));
++		hdata.type = vh->type;
++		hdata.heap_id = vh->id;
++
++		if (copy_to_user(&buffer[cnt], &hdata, sizeof(hdata)))
++			return -EFAULT;
++		cnt++;
++	}
++
++	query->cnt = cnt;
++	return 0;
++}
++
++static long ion_compat_sys_cache_sync(struct ion_compat_client *client,
++				      s32 handle_id, u64 va, u32 size,
++				      u32 sync_type)
++{
++	struct ion_compat_handle *handle;
++	struct dma_buf *dmabuf, *vma_dmabuf;
++	unsigned long offset;
++	long ret;
++
++	mutex_lock(&client->lock);
++	handle = ion_compat_lookup_locked(client, handle_id);
++	if (!handle) {
++		mutex_unlock(&client->lock);
++		return -EINVAL;
++	}
++	dmabuf = handle->dmabuf;
++	get_dma_buf(dmabuf);
++	mutex_unlock(&client->lock);
++
++	/*
++	 * 4.19 ion_sys_cache_sync() logs and returns 0 when the requested
++	 * size is larger than the buffer, before looking at sync_type.
++	 */
++	if ((u64)size > dmabuf->size) {
++		ret = 0;
++		goto out;
++	}
++
++	switch (sync_type) {
++	case ION_CACHE_CLEAN_BY_RANGE:
++	case ION_CACHE_INVALID_BY_RANGE:
++	case ION_CACHE_FLUSH_BY_RANGE:
++		break;
++	case ION_CACHE_CLEAN_BY_RANGE_USE_PA:
++	case ION_CACHE_INVALID_BY_RANGE_USE_PA:
++	case ION_CACHE_FLUSH_BY_RANGE_USE_PA:
++		/*
++		 * 4.19 mapped the legacy MVA/PA via m4u_mva_map_kernel().
++		 * 6.6 has no equivalent legacy MVA mapping API.
++		 */
++		ret = -EOPNOTSUPP;
++		goto out;
++	default:
++		/* Includes 4.19 *_ALL types (6..8) and unknown values. */
++		ret = -EINVAL;
++		goto out;
++	}
++
++	if (!size || !va) {
++		/* Whole-buffer cache sync: 4.19 maps the buffer itself. */
++		ret = ion_compat_cache_op_vmap(dmabuf, 0, dmabuf->size,
++					       sync_type);
++		goto out;
++	}
++
++	ret = ion_compat_get_vma_dmabuf((unsigned long)va, size, &vma_dmabuf,
++					&offset);
++	if (ret)
++		goto out;
++
++	ret = ion_compat_cache_op_vmap(vma_dmabuf, offset, size, sync_type);
++	dma_buf_put(vma_dmabuf);
++
++out:
++	dma_buf_put(dmabuf);
++	return ret;
++}
++
++static long ion_compat_sys_get_phys(struct ion_compat_client *client,
++				    s32 handle_id)
++{
++	struct ion_compat_handle *handle;
++
++	mutex_lock(&client->lock);
++	handle = ion_compat_lookup_locked(client, handle_id);
++	if (!handle) {
++		mutex_unlock(&client->lock);
++		return -EINVAL;
++	}
++	mutex_unlock(&client->lock);
++
++	/* 6.6 heaps do not export the legacy physical address API. */
++	return -EOPNOTSUPP;
++}
++
++static long ion_compat_sys_set_client_name(struct ion_compat_client *client,
++					   const char *name)
++{
++	mutex_lock(&client->lock);
++	memcpy(client->dbg_name, name, ION_COMPAT_DBG_NAME_LEN - 1);
++	client->dbg_name[ION_COMPAT_DBG_NAME_LEN - 1] = '\0';
++	mutex_unlock(&client->lock);
++	return 0;
++}
++
++static long ion_compat_sys_ioctl_native(struct ion_compat_client *client,
++					void __user *arg)
++{
++	struct ion_sys_data_native p;
++	long ret;
++
++	if (!arg)
++		return -EINVAL;
++	if (copy_from_user(&p, arg, sizeof(p)))
++		return -EFAULT;
++
++	switch (p.sys_cmd) {
++	case ION_SYS_CACHE_SYNC:
++		ret = ion_compat_sys_cache_sync(client,
++						p.u.cache_sync.handle,
++						p.u.cache_sync.va,
++						p.u.cache_sync.size,
++						p.u.cache_sync.sync_type);
++		break;
++	case ION_SYS_GET_PHYS:
++		ret = ion_compat_sys_get_phys(client,
++					      p.u.get_phys.handle);
++		break;
++	case ION_SYS_SET_CLIENT_NAME:
++		ret = ion_compat_sys_set_client_name(client,
++						     p.u.client_name.name);
++		break;
++	default:
++		ret = -EFAULT;
++		break;
++	}
++
++	if (ret)
++		return ret;
++
++	/* 4.19 ion_sys_ioctl() ignores copy_to_user() failure here. */
++	(void)copy_to_user(arg, &p, sizeof(p));
++	return 0;
++}
++
++#ifdef CONFIG_COMPAT
++static long ion_compat_sys_ioctl_compat(struct ion_compat_client *client,
++					void __user *arg)
++{
++	struct ion_sys_data_compat p;
++	long ret;
++
++	if (!arg)
++		return -EINVAL;
++	if (copy_from_user(&p, arg, sizeof(p)))
++		return -EFAULT;
++
++	switch (p.sys_cmd) {
++	case ION_SYS_CACHE_SYNC:
++		ret = ion_compat_sys_cache_sync(client,
++						p.u.cache_sync.handle,
++						p.u.cache_sync.va,
++						p.u.cache_sync.size,
++						p.u.cache_sync.sync_type);
++		break;
++	case ION_SYS_GET_PHYS:
++		ret = ion_compat_sys_get_phys(client,
++					      p.u.get_phys.handle);
++		break;
++	case ION_SYS_SET_CLIENT_NAME:
++		ret = ion_compat_sys_set_client_name(client,
++						     p.u.client_name.name);
++		break;
++	default:
++		ret = -EFAULT;
++		break;
++	}
++
++	if (ret)
++		return ret;
++
++	/* 4.19 ion_sys_ioctl() ignores copy_to_user() failure here. */
++	(void)copy_to_user(arg, &p, sizeof(p));
++	return 0;
++}
++#endif
++
++struct ion_compat_mm_req {
++	u32 mm_cmd;
++	union {
++		struct {
++			s32 handle;
++			char dbg_name[ION_COMPAT_DBG_NAME_LEN];
++			u32 value1;
++			u32 value2;
++			u32 value3;
++			u32 value4;
++		} debug;
++		struct {
++			s32 handle;
++			s32 module_id;
++			u32 security;
++			u32 coherent;
++			u32 reserve_start;
++			u32 reserve_end;
++		} config;
++		struct {
++			s32 handle;
++			s32 module_id;
++			u32 security;
++			u32 coherent;
++			u32 reserve_start;
++			u32 reserve_end;
++		} iova;
++		struct {
++			u64 len;
++			u64 align;
++			u32 heap_id_mask;
++			u32 flags;
++			u32 ret;
++		} pool;
++	} u;
++};
++
++static long ion_compat_mm_ioctl_core(struct ion_compat_client *client,
++				     struct ion_compat_mm_req *req)
++{
++	struct ion_compat_handle *handle;
++	enum ion_compat_heap_kind kind;
++
++	switch (req->mm_cmd) {
++	case ION_MM_CONFIG_BUFFER:
++	case ION_MM_CONFIG_BUFFER_EXT:
++		if (req->u.config.handle == 0)
++			return -EFAULT;
++		mutex_lock(&client->lock);
++		handle = ion_compat_lookup_locked(client,
++						  req->u.config.handle);
++		if (!handle) {
++			mutex_unlock(&client->lock);
++			return -EINVAL;
++		}
++		kind = handle->kind;
++		mutex_unlock(&client->lock);
++		if (kind == ION_COMPAT_KIND_SYSTEM)
++			return -EINVAL;
++		/* No module/security/coherent metadata in 6.6 heaps. */
++		return -EOPNOTSUPP;
++
++	case ION_MM_SET_DEBUG_INFO:
++		if (req->u.debug.handle == 0)
++			return -EFAULT;
++		mutex_lock(&client->lock);
++		handle = ion_compat_lookup_locked(client,
++						  req->u.debug.handle);
++		if (!handle) {
++			mutex_unlock(&client->lock);
++			return -EINVAL;
++		}
++		if (handle->kind != ION_COMPAT_KIND_MM &&
++		    handle->kind != ION_COMPAT_KIND_SEC) {
++			mutex_unlock(&client->lock);
++			return -EFAULT;
++		}
++		handle->dbg_handle = req->u.debug.handle;
++		memcpy(handle->dbg_name, req->u.debug.dbg_name,
++		       ION_COMPAT_DBG_NAME_LEN);
++		handle->dbg_name[ION_COMPAT_DBG_NAME_LEN - 1] = '\0';
++		handle->value1 = req->u.debug.value1;
++		handle->value2 = req->u.debug.value2;
++		handle->value3 = req->u.debug.value3;
++		handle->value4 = req->u.debug.value4;
++		mutex_unlock(&client->lock);
++		return 0;
++
++	case ION_MM_GET_DEBUG_INFO:
++		if (req->u.debug.handle == 0)
++			return -EFAULT;
++		mutex_lock(&client->lock);
++		handle = ion_compat_lookup_locked(client,
++						  req->u.debug.handle);
++		if (!handle) {
++			mutex_unlock(&client->lock);
++			return -EINVAL;
++		}
++		if (handle->kind != ION_COMPAT_KIND_MM &&
++		    handle->kind != ION_COMPAT_KIND_SEC) {
++			mutex_unlock(&client->lock);
++			return -EFAULT;
++		}
++		req->u.debug.handle = handle->dbg_handle;
++		memcpy(req->u.debug.dbg_name, handle->dbg_name,
++		       ION_COMPAT_DBG_NAME_LEN);
++		req->u.debug.value1 = handle->value1;
++		req->u.debug.value2 = handle->value2;
++		req->u.debug.value3 = handle->value3;
++		req->u.debug.value4 = handle->value4;
++		mutex_unlock(&client->lock);
++		return 0;
++
++	case ION_MM_SET_SF_BUF_INFO:
++	case ION_MM_GET_SF_BUF_INFO:
++		return -EFAULT;
++
++	case ION_MM_ACQ_CACHE_POOL:
++		/*
++		 * 4.19 only notifies the camera/codec daemon to prefill its
++		 * page pool.  6.6 has a real page pool helper for mtk_mm.
++		 */
++		dma_heap_pool_prefill((unsigned long)req->u.pool.len,
++				      "mtk_mm");
++		return 0;
++
++	case ION_MM_QRY_CACHE_POOL: {
++		struct dma_heap *heap;
++
++		/* 4.19 queried the cached camera heap (id 12). */
++		heap = dma_heap_find("mtk_mm");
++		if (!heap)
++			return -ENODEV;
++		req->u.pool.ret = (u32)mtk_dmabuf_page_pool_size(heap);
++		dma_heap_put(heap);
++		return 0;
++	}
++
++	case ION_MM_GET_IOVA:
++	case ION_MM_GET_IOVA_EXT:
++		if (req->u.iova.handle == 0)
++			return -EFAULT;
++		mutex_lock(&client->lock);
++		handle = ion_compat_lookup_locked(client,
++						  req->u.iova.handle);
++		if (!handle) {
++			mutex_unlock(&client->lock);
++			return -EINVAL;
++		}
++		kind = handle->kind;
++		mutex_unlock(&client->lock);
++		if (kind == ION_COMPAT_KIND_SYSTEM)
++			return -EFAULT;
++		/* No reserve_iova / secure phys API in 6.6 heaps. */
++		return -EOPNOTSUPP;
++
++	default:
++		return -EFAULT;
++	}
++}
++
++static void ion_compat_mm_req_from_native(struct ion_compat_mm_req *req,
++					  const struct ion_mm_data_native *p)
++{
++	memset(req, 0, sizeof(*req));
++	req->mm_cmd = p->mm_cmd;
++
++	switch (p->mm_cmd) {
++	case ION_MM_CONFIG_BUFFER:
++	case ION_MM_CONFIG_BUFFER_EXT:
++		req->u.config.handle = p->u.config.handle;
++		req->u.config.module_id = p->u.config.module_id;
++		req->u.config.security = p->u.config.security;
++		req->u.config.coherent = p->u.config.coherent;
++		req->u.config.reserve_start = p->u.config.reserve_start;
++		req->u.config.reserve_end = p->u.config.reserve_end;
++		break;
++	case ION_MM_SET_DEBUG_INFO:
++	case ION_MM_GET_DEBUG_INFO:
++		req->u.debug.handle = p->u.debug.handle;
++		memcpy(req->u.debug.dbg_name, p->u.debug.dbg_name,
++		       ION_COMPAT_DBG_NAME_LEN);
++		req->u.debug.value1 = p->u.debug.value1;
++		req->u.debug.value2 = p->u.debug.value2;
++		req->u.debug.value3 = p->u.debug.value3;
++		req->u.debug.value4 = p->u.debug.value4;
++		break;
++	case ION_MM_ACQ_CACHE_POOL:
++	case ION_MM_QRY_CACHE_POOL:
++		req->u.pool.len = p->u.pool.len;
++		req->u.pool.align = p->u.pool.align;
++		req->u.pool.heap_id_mask = p->u.pool.heap_id_mask;
++		req->u.pool.flags = p->u.pool.flags;
++		req->u.pool.ret = p->u.pool.ret;
++		break;
++	case ION_MM_GET_IOVA:
++	case ION_MM_GET_IOVA_EXT:
++		req->u.iova.handle = p->u.iova.handle;
++		req->u.iova.module_id = p->u.iova.module_id;
++		req->u.iova.security = p->u.iova.security;
++		req->u.iova.coherent = p->u.iova.coherent;
++		req->u.iova.reserve_start = p->u.iova.reserve_start;
++		req->u.iova.reserve_end = p->u.iova.reserve_end;
++		break;
++	default:
++		break;
++	}
++}
++
++static long ion_compat_mm_ioctl_native(struct ion_compat_client *client,
++				       void __user *arg)
++{
++	struct ion_mm_data_native p;
++	struct ion_compat_mm_req req;
++	long ret;
++
++	if (!arg)
++		return -EINVAL;
++	if (copy_from_user(&p, arg, sizeof(p)))
++		return -EFAULT;
++
++	ion_compat_mm_req_from_native(&req, &p);
++	ret = ion_compat_mm_ioctl_core(client, &req);
++	if (ret)
++		return ret;
++
++	if (p.mm_cmd == ION_MM_GET_DEBUG_INFO) {
++		p.u.debug.handle = req.u.debug.handle;
++		memcpy(p.u.debug.dbg_name, req.u.debug.dbg_name,
++		       ION_COMPAT_DBG_NAME_LEN);
++		p.u.debug.value1 = req.u.debug.value1;
++		p.u.debug.value2 = req.u.debug.value2;
++		p.u.debug.value3 = req.u.debug.value3;
++		p.u.debug.value4 = req.u.debug.value4;
++	} else if (p.mm_cmd == ION_MM_QRY_CACHE_POOL) {
++		p.u.pool.ret = req.u.pool.ret;
++	}
++
++	if (copy_to_user(arg, &p, sizeof(p)))
++		return -EFAULT;
++	return 0;
++}
++
++#ifdef CONFIG_COMPAT
++static void ion_compat_mm_req_from_compat(struct ion_compat_mm_req *req,
++					  const struct ion_mm_data_compat *p)
++{
++	memset(req, 0, sizeof(*req));
++	req->mm_cmd = p->mm_cmd;
++
++	switch (p->mm_cmd) {
++	case ION_MM_CONFIG_BUFFER:
++	case ION_MM_CONFIG_BUFFER_EXT:
++		req->u.config.handle = p->u.config.handle;
++		req->u.config.module_id = p->u.config.module_id;
++		req->u.config.security = p->u.config.security;
++		req->u.config.coherent = p->u.config.coherent;
++		req->u.config.reserve_start = p->u.config.reserve_start;
++		req->u.config.reserve_end = p->u.config.reserve_end;
++		break;
++	case ION_MM_SET_DEBUG_INFO:
++	case ION_MM_GET_DEBUG_INFO:
++		req->u.debug.handle = p->u.debug.handle;
++		memcpy(req->u.debug.dbg_name, p->u.debug.dbg_name,
++		       ION_COMPAT_DBG_NAME_LEN);
++		req->u.debug.value1 = p->u.debug.value1;
++		req->u.debug.value2 = p->u.debug.value2;
++		req->u.debug.value3 = p->u.debug.value3;
++		req->u.debug.value4 = p->u.debug.value4;
++		break;
++	case ION_MM_ACQ_CACHE_POOL:
++	case ION_MM_QRY_CACHE_POOL:
++		req->u.pool.len = p->u.pool.len;
++		req->u.pool.align = p->u.pool.align;
++		req->u.pool.heap_id_mask = p->u.pool.heap_id_mask;
++		req->u.pool.flags = p->u.pool.flags;
++		req->u.pool.ret = p->u.pool.ret;
++		break;
++	case ION_MM_GET_IOVA:
++	case ION_MM_GET_IOVA_EXT:
++		req->u.iova.handle = p->u.iova.handle;
++		req->u.iova.module_id = p->u.iova.module_id;
++		req->u.iova.security = p->u.iova.security;
++		req->u.iova.coherent = p->u.iova.coherent;
++		req->u.iova.reserve_start = p->u.iova.reserve_start;
++		req->u.iova.reserve_end = p->u.iova.reserve_end;
++		break;
++	default:
++		break;
++	}
++}
++
++static long ion_compat_mm_ioctl_compat(struct ion_compat_client *client,
++				       void __user *arg)
++{
++	struct ion_mm_data_compat p;
++	struct ion_compat_mm_req req;
++	long ret;
++
++	if (!arg)
++		return -EINVAL;
++	if (copy_from_user(&p, arg, sizeof(p)))
++		return -EFAULT;
++
++	ion_compat_mm_req_from_compat(&req, &p);
++	ret = ion_compat_mm_ioctl_core(client, &req);
++	if (ret)
++		return ret;
++
++	if (p.mm_cmd == ION_MM_GET_DEBUG_INFO) {
++		p.u.debug.handle = req.u.debug.handle;
++		memcpy(p.u.debug.dbg_name, req.u.debug.dbg_name,
++		       ION_COMPAT_DBG_NAME_LEN);
++		p.u.debug.value1 = req.u.debug.value1;
++		p.u.debug.value2 = req.u.debug.value2;
++		p.u.debug.value3 = req.u.debug.value3;
++		p.u.debug.value4 = req.u.debug.value4;
++	} else if (p.mm_cmd == ION_MM_QRY_CACHE_POOL) {
++		p.u.pool.ret = req.u.pool.ret;
++	}
++
++	if (copy_to_user(arg, &p, sizeof(p)))
++		return -EFAULT;
++	return 0;
++}
++#endif
++
++static long ion_compat_custom_ioctl(struct ion_compat_client *client, u32 cmd,
++				    void __user *arg, bool compat)
++{
++	switch (cmd) {
++	case ION_CMD_SYSTEM:
++#ifdef CONFIG_COMPAT
++		if (compat)
++			return ion_compat_sys_ioctl_compat(client, arg);
++#else
++		(void)compat;
++#endif
++		return ion_compat_sys_ioctl_native(client, arg);
++
++	case ION_CMD_MULTIMEDIA:
++#ifdef CONFIG_COMPAT
++		if (compat)
++			return ion_compat_mm_ioctl_compat(client, arg);
++#endif
++		return ion_compat_mm_ioctl_native(client, arg);
++
++	default:
++		/*
++		 * 4.19 _ion_ioctl() only handles SYSTEM and MULTIMEDIA; other
++		 * custom commands (including ION_CMD_MULTIMEDIA_SEC) return 0
++		 * without touching userspace.
++		 */
++		return 0;
++	}
++}
++
++static unsigned int ion_compat_ioctl_dir(unsigned int cmd)
++{
++	switch (cmd) {
++	case ION_IOC_FREE:
++	case ION_IOC_SYNC:
++	case ION_IOC_CUSTOM_NATIVE:
++	case ION_IOC_CUSTOM_COMPAT:
++		return _IOC_WRITE;
++	default:
++		return _IOC_DIR(cmd);
++	}
++}
++
++union ion_native_ioctl_arg {
++	struct ion_alloc_native allocation;
++	struct ion_new_alloc_data new_allocation;
++	struct ion_fd_data fd;
++	struct ion_handle_data handle;
++	struct ion_custom_data_native custom;
++	struct ion_heap_query query;
++	u32 abi_version;
++};
++
++#ifdef CONFIG_COMPAT
++union ion_compat_ioctl_arg {
++	struct ion_alloc_compat allocation;
++	struct ion_new_alloc_data new_allocation;
++	struct ion_fd_data fd;
++	struct ion_handle_data handle;
++	struct ion_custom_data_compat custom;
++	struct ion_heap_query query;
++	u32 abi_version;
++};
++#endif
++
++static_assert(sizeof(union ion_native_ioctl_arg) == 32);
++#ifdef CONFIG_COMPAT
++static_assert(sizeof(union ion_compat_ioctl_arg) == 24);
++#endif
++
++static long ion_compat_ioctl_native(struct file *file, unsigned int cmd,
++				    void __user *argp)
++{
++	struct ion_compat_client *client = file->private_data;
++	union ion_native_ioctl_arg data;
++	unsigned int dir = ion_compat_ioctl_dir(cmd);
++	unsigned int size = _IOC_SIZE(cmd);
++	s32 cleanup_handle = 0;
++	int cleanup_fd = -1;
++	long ret = 0;
++
++	if (size > sizeof(data))
++		return -EINVAL;
++
++	memset(&data, 0, sizeof(data));
++	if (copy_from_user(&data, argp, size))
++		return -EFAULT;
++
++	if (cmd == ION_IOC_HEAP_QUERY &&
++	    (data.query.reserved0 || data.query.reserved1 ||
++	     data.query.reserved2))
++		return -EINVAL;
++
++	if (!(dir & _IOC_WRITE))
++		memset(&data, 0, sizeof(data));
++
++	switch (cmd) {
++	case ION_IOC_LEGACY_ALLOC_NATIVE:
++		ret = ion_compat_alloc_legacy(client, data.allocation.len,
++					      data.allocation.align,
++					      data.allocation.heap_id_mask,
++					      data.allocation.flags,
++					      &data.allocation.handle);
++		if (ret)
++			return ret;
++		cleanup_handle = data.allocation.handle;
++		break;
++
++	case ION_IOC_NEW_ALLOC:
++		ret = ion_compat_alloc_modern(data.new_allocation.len,
++					      data.new_allocation.heap_id_mask,
++					      data.new_allocation.flags,
++					      &cleanup_fd);
++		if (ret)
++			return ret;
++		data.new_allocation.fd = cleanup_fd;
++		break;
++
++	case ION_IOC_FREE:
++		ret = ion_compat_free_handle(client, data.handle.handle);
++		break;
++
++	case ION_IOC_MAP:
++	case ION_IOC_SHARE: {
++		bool valid;
++
++		ret = ion_compat_create_fd_from_handle(client,
++						       data.fd.handle,
++						       &cleanup_fd, &valid);
++		if (!valid)
++			return -EINVAL;
++		if (ret) {
++			data.fd.fd = ret;
++			cleanup_fd = -1;
++		} else {
++			data.fd.fd = cleanup_fd;
++		}
++		break;
++	}
++
++	case ION_IOC_IMPORT: {
++		s32 out_handle = 0;
++
++		ret = ion_compat_import(client, data.fd.fd, &out_handle);
++		if (ret) {
++			if (ret != -EOVERFLOW)
++				return ret;
++			/*
++			 * 4.19 pass_to_user() overflow path: report a zero
++			 * handle, still perform the outer _IOC_READ copy-back
++			 * and return -EOVERFLOW when it succeeds.
++			 */
++			data.fd.handle = 0;
++			cleanup_handle = 0;
++			break;
++		}
++		data.fd.handle = out_handle;
++		cleanup_handle = out_handle;
++		break;
++	}
++
++	case ION_IOC_SYNC:
++		ret = ion_compat_sync_fd(data.fd.fd);
++		break;
++
++	case ION_IOC_CUSTOM_NATIVE:
++		ret = ion_compat_custom_ioctl(client, data.custom.cmd,
++					      (void __user *)data.custom.arg,
++					      false);
++		break;
++
++	case ION_IOC_HEAP_QUERY:
++		ret = ion_compat_query_heaps(&data.query);
++		break;
++
++	case ION_IOC_ABI_VERSION:
++		data.abi_version = ION_COMPAT_ABI_VERSION;
++		ret = 0;
++		break;
++
++	default:
++		return -ENOTTY;
++	}
++
++	if (dir & _IOC_READ) {
++		if (copy_to_user(argp, &data, size)) {
++			/*
++			 * 4.19 only freed an ALLOC handle here and leaked
++			 * SHARE/IMPORT objects.  Clean up everything this
++			 * ioctl created so a failed copy_to_user() cannot
++			 * leak an fd, handle or buffer; this is a deliberate
++			 * safety improvement over the 4.19 wrapper.
++			 */
++			if (cleanup_fd >= 0)
++				close_fd(cleanup_fd);
++			if (cleanup_handle > 0)
++				ion_compat_free_handle(client,
++						       cleanup_handle);
++			return -EFAULT;
++		}
++	}
++
++	return ret;
++}
++
++#ifdef CONFIG_COMPAT
++static long ion_compat_ioctl_compat(struct file *file, unsigned int cmd,
++				    void __user *argp)
++{
++	struct ion_compat_client *client = file->private_data;
++	union ion_compat_ioctl_arg data;
++	unsigned int dir = ion_compat_ioctl_dir(cmd);
++	unsigned int size = _IOC_SIZE(cmd);
++	s32 cleanup_handle = 0;
++	int cleanup_fd = -1;
++	long ret = 0;
++
++	if (size > sizeof(data))
++		return -EINVAL;
++
++	memset(&data, 0, sizeof(data));
++	if (copy_from_user(&data, argp, size))
++		return -EFAULT;
++
++	if (cmd == ION_IOC_HEAP_QUERY &&
++	    (data.query.reserved0 || data.query.reserved1 ||
++	     data.query.reserved2))
++		return -EINVAL;
++
++	if (!(dir & _IOC_WRITE))
++		memset(&data, 0, sizeof(data));
++
++	switch (cmd) {
++	case ION_IOC_LEGACY_ALLOC_COMPAT:
++		ret = ion_compat_alloc_legacy(client, data.allocation.len,
++					      data.allocation.align,
++					      data.allocation.heap_id_mask,
++					      data.allocation.flags,
++					      &data.allocation.handle);
++		if (ret)
++			return ret;
++		cleanup_handle = data.allocation.handle;
++		break;
++
++	case ION_IOC_NEW_ALLOC:
++		ret = ion_compat_alloc_modern(data.new_allocation.len,
++					      data.new_allocation.heap_id_mask,
++					      data.new_allocation.flags,
++					      &cleanup_fd);
++		if (ret)
++			return ret;
++		data.new_allocation.fd = cleanup_fd;
++		break;
++
++	case ION_IOC_FREE:
++		ret = ion_compat_free_handle(client, data.handle.handle);
++		break;
++
++	case ION_IOC_MAP:
++	case ION_IOC_SHARE: {
++		bool valid;
++
++		ret = ion_compat_create_fd_from_handle(client,
++						       data.fd.handle,
++						       &cleanup_fd, &valid);
++		if (!valid)
++			return -EINVAL;
++		if (ret) {
++			data.fd.fd = ret;
++			cleanup_fd = -1;
++		} else {
++			data.fd.fd = cleanup_fd;
++		}
++		break;
++	}
++
++	case ION_IOC_IMPORT: {
++		s32 out_handle = 0;
++
++		ret = ion_compat_import(client, data.fd.fd, &out_handle);
++		if (ret) {
++			if (ret != -EOVERFLOW)
++				return ret;
++			/*
++			 * 4.19 pass_to_user() overflow path: report a zero
++			 * handle, still perform the outer _IOC_READ copy-back
++			 * and return -EOVERFLOW when it succeeds.
++			 */
++			data.fd.handle = 0;
++			cleanup_handle = 0;
++			break;
++		}
++		data.fd.handle = out_handle;
++		cleanup_handle = out_handle;
++		break;
++	}
++
++	case ION_IOC_SYNC:
++		ret = ion_compat_sync_fd(data.fd.fd);
++		break;
++
++	case ION_IOC_CUSTOM_COMPAT:
++		ret = ion_compat_custom_ioctl(
++			client, data.custom.cmd,
++			compat_ptr((compat_uptr_t)data.custom.arg), true);
++		break;
++
++	case ION_IOC_HEAP_QUERY:
++		ret = ion_compat_query_heaps(&data.query);
++		break;
++
++	case ION_IOC_ABI_VERSION:
++		data.abi_version = ION_COMPAT_ABI_VERSION;
++		ret = 0;
++		break;
++
++	default:
++		return -ENOTTY;
++	}
++
++	if (dir & _IOC_READ) {
++		if (copy_to_user(argp, &data, size)) {
++			/*
++			 * 4.19 only freed an ALLOC handle here and leaked
++			 * SHARE/IMPORT objects.  Clean up everything this
++			 * ioctl created so a failed copy_to_user() cannot
++			 * leak an fd, handle or buffer; this is a deliberate
++			 * safety improvement over the 4.19 wrapper.
++			 */
++			if (cleanup_fd >= 0)
++				close_fd(cleanup_fd);
++			if (cleanup_handle > 0)
++				ion_compat_free_handle(client,
++						       cleanup_handle);
++			return -EFAULT;
++		}
++	}
++
++	return ret;
++}
++#endif
++
++static int ion_compat_open(struct inode *inode, struct file *file)
++{
++	struct ion_compat_client *client;
++
++	client = kzalloc(sizeof(*client), GFP_KERNEL);
++	if (!client)
++		return -ENOMEM;
++
++	mutex_init(&client->lock);
++	idr_init(&client->idr);
++	client->pid = task_pid_nr(current->group_leader);
++	file->private_data = client;
++	return 0;
++}
++
++static int ion_compat_release(struct inode *inode, struct file *file)
++{
++	struct ion_compat_client *client = file->private_data;
++	struct ion_compat_handle *handle;
++	int id = 0;
++
++	mutex_lock(&client->lock);
++	while ((handle = idr_get_next(&client->idr, &id))) {
++		idr_remove(&client->idr, id);
++		dma_buf_put(handle->dmabuf);
++		kfree(handle);
++		id++;
++	}
++	mutex_unlock(&client->lock);
++
++	idr_destroy(&client->idr);
++	kfree(client);
++	return 0;
++}
++
++static long ion_compat_unlocked_ioctl(struct file *file, unsigned int cmd,
++				      unsigned long arg)
++{
++	return ion_compat_ioctl_native(file, cmd, (void __user *)arg);
++}
++
++#ifdef CONFIG_COMPAT
++static long ion_compat_compat_ioctl(struct file *file, unsigned int cmd,
++				    unsigned long arg)
++{
++	return ion_compat_ioctl_compat(file, cmd,
++				       compat_ptr((compat_uptr_t)arg));
++}
++#endif
++
++static const struct file_operations ion_compat_fops = {
++	.owner = THIS_MODULE,
++	.open = ion_compat_open,
++	.release = ion_compat_release,
++	.unlocked_ioctl = ion_compat_unlocked_ioctl,
++#ifdef CONFIG_COMPAT
++	.compat_ioctl = ion_compat_compat_ioctl,
++#endif
++	.llseek = no_llseek,
++};
++
++static struct miscdevice ion_compat_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "ion",
++	.fops = &ion_compat_fops,
++	.mode = 0666,
++};
++
++static int __init mtk_ion_compat_init(void)
++{
++	int ret;
++
++	ret = misc_register(&ion_compat_misc);
++	if (ret) {
++		pr_err("mtk_ion_compat: misc_register(/dev/ion) failed: %d\n",
++		       ret);
++		return ret;
++	}
++
++	pr_info("mtk_ion_compat: legacy /dev/ion ABI %d registered\n",
++		ION_COMPAT_ABI_VERSION);
++	return 0;
++}
++
++static void __exit mtk_ion_compat_exit(void)
++{
++	misc_deregister(&ion_compat_misc);
++}
++
++module_init(mtk_ion_compat_init);
++module_exit(mtk_ion_compat_exit);
++
++MODULE_IMPORT_NS(DMA_BUF);
++MODULE_IMPORT_NS(ANDROID_GKI_VFS_EXPORT_ONLY);
++MODULE_LICENSE("GPL v2");
++MODULE_DESCRIPTION("Legacy MediaTek ION /dev/ion compatibility over DMA-BUF heaps");

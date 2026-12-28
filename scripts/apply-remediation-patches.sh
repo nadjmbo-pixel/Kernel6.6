@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Apply reviewed NBKERNEL remediation patches to the pinned upstream checkouts
+# under work/upstream/.  Never edits the project repository's own sources and
+# never pushes to upstream repositories.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+UPSTREAM_DIR="${UPSTREAM_DIR:-${ROOT}/work/upstream}"
+PATCH_DIR="${ROOT}/scripts/patches"
+
+shopt -s nullglob
+
+apply_repo_patches() {
+  local repo="$1"
+  shift
+  local repo_path="${UPSTREAM_DIR}/${repo}"
+  if [[ ! -d "${repo_path}" ]]; then
+    echo "ERROR: upstream checkout missing: ${repo_path}" >&2
+    exit 1
+  fi
+
+  local patch
+  for patch in "$@"; do
+    if git -C "${repo_path}" apply --reverse --check "${patch}" >/dev/null 2>&1; then
+      echo "==> [${repo}] already applied: $(basename "${patch}")"
+      continue
+    fi
+    echo "==> [${repo}] checking patch: $(basename "${patch}")"
+    if ! git -C "${repo_path}" apply --check "${patch}"; then
+      echo "ERROR: patch does not apply cleanly to ${repo}: ${patch}" >&2
+      exit 1
+    fi
+    git -C "${repo_path}" apply "${patch}"
+    echo "==> [${repo}] applied: $(basename "${patch}")"
+  done
+}
+
+apply_repo_patches device-modules "${PATCH_DIR}"/device-modules-*.patch
+apply_repo_patches kernel-6.6 "${PATCH_DIR}"/kernel-6.6-*.patch
+
+# Verify the expected source/config files are present after patching.
+DEV="${UPSTREAM_DIR}/device-modules"
+KERN="${UPSTREAM_DIR}/kernel-6.6"
+test -s "${DEV}/drivers/dma-buf/heaps/mtk_ion_compat.c"
+grep -q '^config MTK_ION_COMPAT$' "${DEV}/drivers/dma-buf/heaps/Kconfig"
+grep -q '^obj-$(CONFIG_MTK_ION_COMPAT) += mtk_ion_compat.o$' \
+  "${DEV}/drivers/dma-buf/heaps/Makefile"
+grep -q '^CONFIG_MTK_ION_COMPAT=y$' \
+  "${KERN}/arch/arm64/configs/rosemary_66_defconfig"
+
+echo "==> Remediation patches verified:"
+printf '    %s\n' \
+  "device-modules/drivers/dma-buf/heaps/mtk_ion_compat.c ($(wc -l < "${DEV}/drivers/dma-buf/heaps/mtk_ion_compat.c") lines)" \
+  "device-modules/drivers/dma-buf/heaps/Kconfig" \
+  "device-modules/drivers/dma-buf/heaps/Makefile" \
+  "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig"
+
+# Record applied patch hashes for cloud build provenance when a log directory
+# is available in the caller's working directory.
+if [[ -d "${PWD}" ]]; then
+  {
+    echo "Applied remediation patch files:"
+    sha256sum "${PATCH_DIR}"/*.patch | sort
+  } > remediation-patches.sha256
+fi
