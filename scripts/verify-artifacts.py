@@ -507,6 +507,11 @@ def main() -> int:
         udc_text = udc_kbuild.read_text(encoding="utf-8", errors="replace")
         if "obj-y += udc_lib.o" not in udc_text or "obj-m += udc_lib.o" not in udc_text:
             fail("patched mediatek-modules/udc/Kbuild lacks built-in/module udc_lib rules")
+        if "-DZ_PREFIX" not in udc_text:
+            fail(
+                "patched mediatek-modules/udc/Kbuild lacks -DZ_PREFIX; "
+                "zlib crc32 collides with sensorHub nanohub comms.c crc32"
+            )
         kern_makefile = Path.cwd() / "work/upstream/kernel-6.6/Makefile"
         kern_make_text = kern_makefile.read_text(encoding="utf-8", errors="replace")
         if "drivers-y += mediatek_modules/udc/" not in kern_make_text:

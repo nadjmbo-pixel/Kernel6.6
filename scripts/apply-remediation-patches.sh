@@ -63,6 +63,7 @@ if grep -q 'cp "$OUT/dtbo.img" "$stage/dtbo.img"' "${KERN}/build.sh"; then
 fi
 grep -q '^obj-y += udc_lib.o$' "${MTK}/udc/Kbuild"
 grep -q '^obj-m += udc_lib.o$' "${MTK}/udc/Kbuild"
+grep -q '^[[:space:]]*-DZ_PREFIX$' "${MTK}/udc/Kbuild"
 grep -q '^drivers-y += mediatek_modules/udc/$' "${KERN}/Makefile"
 
 echo "==> Remediation patches verified:"
@@ -73,7 +74,7 @@ printf '    %s\n' \
   "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)" \
   "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig" \
   "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected)" \
-  "mediatek-modules/udc/Kbuild (udc_lib built-in with ECCCI; external module path preserved)" \
+  "mediatek-modules/udc/Kbuild (udc_lib built-in with ECCCI; Z_PREFIX; external module path preserved)" \
   "kernel-6.6/Makefile (mediatek_modules/udc built-in when CONFIG_MTK_ECCCI_DRIVER=y)"
 
 # Record applied patch hashes for cloud build provenance when a log directory
