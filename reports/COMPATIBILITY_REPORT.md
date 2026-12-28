@@ -220,12 +220,24 @@ Full detail is in `reports/MODULE_ABI_REPORT.md`.
   their sysfs/ioctl/device-node contracts match HyperOS/MIUI vendor services.
 - **Concrete replacement gaps:** `mi_memory.ko` (loaded by
   `init.mt6785.rc:1183`; GPL module `Interface for xiaomi memory` by Venco;
-  requires 4.19 symbol versions including `ufshcd_read_desc_mi`,
-  `ufs_read_desc_param` and `send_ufs_hba_data`) has no matching 6.6
+  imports `memblock_mem_size_in_gb`, `ufshcd_read_desc_mi`, `send_ufs_hba_data`,
+  `ufs_get_string_desc` and `ufs_read_desc_param`) has no matching 6.6
   source/config replacement. A targeted search for
   `mi_memory`/`mi_memory_monitor` across the pinned `device-modules`,
   `kernel-6.6` and `mediatek-modules` trees found only an unrelated nouveau
-  header false positive. This remains a P0 blocker and must not be stubbed.
+  header false positive. ELF/string/ROM profile: the module exports no
+  `__ksymtab` symbols (no module can resolve against it), registers only a
+  char device/class `mi_memory`/`mi_memory_device`, DDR and `ufshcd0` sysfs
+  groups (descriptor dumps, error/tag/req stats, `hr`/`show_hba`) plus `mvufs`
+  proc operations; no storage data path is present. Static ROM references
+  occur only in `init.mt6785.rc` and SELinux genfs labels for
+  `mi_memory_device/ddr/ddr_vendor` and `mi_memory_device/ufshcd0`; searches
+  of vendor/system `bin`/`lib`/`lib64` found no consumer, and init `insmod`
+  is non-fatal. System `init.rc` also chowns `/sys/kernel/mi_memory_monitor/*`
+  (separate absent memory-monitor sysfs; non-fatal). This is a
+  monitoring/diagnostic ABI gap rather than a statically proven storage
+  dependency, but runtime framework use is unverified, so it remains
+  unresolved/P0 until proven unnecessary; it must not be stubbed.
   `met.ko` is a minimal `MET_DEFAULT` stub (`description=MET_DEFAULT`,
   `Hello MET default module`), is not loaded by any inspected init script,
   and a whole extracted-ROM grep found zero references to `met.ko`/`met_drv`
