@@ -1,0 +1,35 @@
+Build date: 2026-12-29T19:50:31Z
+Workflow run: https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52600097654
+Project commit: 8e6d77b5ad1e733a4db33f50e1d37997b1411617
+anykernel3 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+device-modules b1222bae3e1bbeefbc46035b5a61a25a72df107c
+kernel-6.6 2e2a4183fe1a63d1fd0f714d0f830cb951de5010
+kernelsu-next f39efe52b39d7c89e5b2cb475507cb502bde9be0
+mediatek-modules e64dd8de32b0e260d8acfb659130d376c4bc5a06
+rosemary-device ebc22a8b6b6035477b928db23b1d42542781317f
+rosemary-vendor c9ac48f57ae7992c5d9f2ca6cc114557d7c54dac
+
+KernelSU-Next gitlink expected by kernel tree:
+160000 commit f39efe52b39d7c89e5b2cb475507cb502bde9be0	KernelSU-Next
+
+Staged symlinks:
+/home/runner/work/Kernel6.6/Kernel6.6/work/upstream/device-modules
+/home/runner/work/Kernel6.6/Kernel6.6/work/upstream/mediatek-modules
+/home/runner/work/Kernel6.6/Kernel6.6/work/upstream/kernelsu-next
+
+Applied remediation patches:
+Applied remediation patch files:
+0850baf4ec86554c1c4ad8aac36d191a1607c4d0bd13b2d89b862928d314635e  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/mediatek-modules-0002-udc-zprefix-symbols.patch
+0dfeef5c1a58071363b9f7bd33dd3b6bcfe48a7e6445e53dfb42ae935fa3b3f6  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/device-modules-0001-mtk-ion-compat.patch
+1c48d1e76adbdf680ef86b6bff4b2761721092874be019ce3b40a49aa073f221  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/kernel-6.6-0003-build-mtk-udc-lib.patch
+38f68e4d062d75c94bbefe9ed4285118f1f1c64cf6f860c2b7675139badc8264  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/kernel-6.6-0002-safe-anykernel3-no-dtbo.patch
+6400be73a759f55aa480f57a7dd0f0514b75e87695ee58e928da4105ff46ca75  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/device-modules-0002-mt6785-stock-compatible.patch
+70e14ae7bd43e9fd75514f960d76e255bed6836a486a6b8022573ea17882ad95  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/device-modules-0005-mt6785-scp-dvfs-supplies.patch
+8f96356c222e21a393dfd614093c2a67c91006f323ba68d10122db8945765ee1  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/kernel-6.6-0001-enable-mtk-ion-compat.patch
+95103d016bbe1d353d028643054d397e3b9ec830f2f8b1d15efde3c41a05d00c  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/kernel-6.6-0005-enable-mtk-tee-logs.patch
+adfd4c4e1a4355a6c82bdf0f395ce788d7d0c12ec974824a7880d87733307381  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/device-modules-0006-mtk-disp-sec-reuse-client.patch
+bfb8d7d085aedb8f444084a92eca3c22042b36d935d64600022dd26fb94da1e0  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/device-modules-0004-mt6785-stock-overlay-fixup-nodes.patch
+c67a6ae868a109c5e78774e697b54fd7f9248d671b82bbd1b37cc4bb3d43d6db  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/device-modules-0007-mt6785-fpc-pinctrl.patch
+cadb6c4b2b5544748cd99bba9c5fd53f9be6ba73510dc55a991dbba962a6f25f  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/mediatek-modules-0001-udc-lib-builtin.patch
+e847e2a51bca710e36555b26435aa3858441e9fc0c8f2490f8f9ab967b4dbdbc  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/kernel-6.6-0004-dtbo-stock-layout.patch
+f2538c38c33e70b06191757159e34ee33caa2b294f5880734a5a9c7bb919f8b6  /home/runner/work/Kernel6.6/Kernel6.6/scripts/patches/device-modules-0003-mt6785-touch-pinctrl.patch

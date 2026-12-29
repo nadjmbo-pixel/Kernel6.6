@@ -1,0 +1,39 @@
+==> [device-modules] checking patch: device-modules-0001-mtk-ion-compat.patch
+==> [device-modules] applied: device-modules-0001-mtk-ion-compat.patch
+==> [device-modules] checking patch: device-modules-0002-mt6785-stock-compatible.patch
+==> [device-modules] applied: device-modules-0002-mt6785-stock-compatible.patch
+==> [device-modules] checking patch: device-modules-0003-mt6785-touch-pinctrl.patch
+==> [device-modules] applied: device-modules-0003-mt6785-touch-pinctrl.patch
+==> [device-modules] checking patch: device-modules-0004-mt6785-stock-overlay-fixup-nodes.patch
+==> [device-modules] applied: device-modules-0004-mt6785-stock-overlay-fixup-nodes.patch
+==> [device-modules] checking patch: device-modules-0005-mt6785-scp-dvfs-supplies.patch
+==> [device-modules] applied: device-modules-0005-mt6785-scp-dvfs-supplies.patch
+==> [device-modules] checking patch: device-modules-0006-mtk-disp-sec-reuse-client.patch
+==> [device-modules] applied: device-modules-0006-mtk-disp-sec-reuse-client.patch
+==> [device-modules] checking patch: device-modules-0007-mt6785-fpc-pinctrl.patch
+==> [device-modules] applied: device-modules-0007-mt6785-fpc-pinctrl.patch
+==> [mediatek-modules] checking patch: mediatek-modules-0001-udc-lib-builtin.patch
+==> [mediatek-modules] applied: mediatek-modules-0001-udc-lib-builtin.patch
+==> [mediatek-modules] checking patch: mediatek-modules-0002-udc-zprefix-symbols.patch
+==> [mediatek-modules] applied: mediatek-modules-0002-udc-zprefix-symbols.patch
+==> [kernel-6.6] checking patch: kernel-6.6-0001-enable-mtk-ion-compat.patch
+==> [kernel-6.6] applied: kernel-6.6-0001-enable-mtk-ion-compat.patch
+==> [kernel-6.6] checking patch: kernel-6.6-0002-safe-anykernel3-no-dtbo.patch
+==> [kernel-6.6] applied: kernel-6.6-0002-safe-anykernel3-no-dtbo.patch
+==> [kernel-6.6] checking patch: kernel-6.6-0003-build-mtk-udc-lib.patch
+==> [kernel-6.6] applied: kernel-6.6-0003-build-mtk-udc-lib.patch
+==> [kernel-6.6] checking patch: kernel-6.6-0004-dtbo-stock-layout.patch
+==> [kernel-6.6] applied: kernel-6.6-0004-dtbo-stock-layout.patch
+==> [kernel-6.6] checking patch: kernel-6.6-0005-enable-mtk-tee-logs.patch
+==> [kernel-6.6] applied: kernel-6.6-0005-enable-mtk-tee-logs.patch
+==> Remediation patches verified:
+    device-modules/drivers/dma-buf/heaps/mtk_ion_compat.c (2085 lines)
+    device-modules/drivers/dma-buf/heaps/Kconfig
+    device-modules/drivers/dma-buf/heaps/Makefile
+    device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)
+    device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi (stock touch pinctrl states on i2c0 + 18 stock DTBO fixup labels + SCP DVFS sshub supplies/regulators)
+    kernel-6.6/arch/arm64/configs/rosemary_66_defconfig
+    kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected; DTBO compact stock layout + 8 MiB pad)
+    kernel-6.6/scripts/mkdtboimg.py (compact entries/blobs layout and --pad_to support)
+    mediatek-modules/udc/Kbuild (udc_lib built-in with ECCCI; Z_PREFIX; external module path preserved)
+    kernel-6.6/Makefile (mediatek_modules/udc built-in when CONFIG_MTK_ECCCI_DRIVER=y)

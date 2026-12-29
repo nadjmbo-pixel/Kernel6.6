@@ -1,0 +1,10 @@
+Build started: 2026-12-29T19:50:33Z
+Project commit: 8e6d77b5ad1e733a4db33f50e1d37997b1411617
+Kernel source commit: 2e2a4183fe1a63d1fd0f714d0f830cb951de5010
+Defconfig: rosemary_66_defconfig (cloud compile overrides: DEBUG_INFO_NONE, no BTF)
+External device modules: b1222bae3e1bbeefbc46035b5a61a25a72df107c
+MediaTek modules: e64dd8de32b0e260d8acfb659130d376c4bc5a06
+KernelSU-Next: f39efe52b39d7c89e5b2cb475507cb502bde9be0
+Clang compiler wrapper: /home/runner/work/Kernel6.6/Kernel6.6/.toolchain-bin/clang -> ccache /usr/bin/clang
+KBUILD_BUILD_TIMESTAMP: 2026-12-27T22:11:39+07:00
+Command: bash /home/runner/work/Kernel6.6/Kernel6.6/work/upstream/kernel-6.6/build.sh -c -k

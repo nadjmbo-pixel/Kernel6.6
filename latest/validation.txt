@@ -1,0 +1,89 @@
+Build status file: 0
+Artifact directory: /home/runner/work/Kernel6.6/Kernel6.6/out
+UTS version header:
+#define UTS_VERSION "#1 SMP PREEMPT 2026-12-27T22:11:39+07:00"
+OK   Image.gz: 19561232 bytes sha256=81e5050afa92174339d52186186a2c4b3aa8b59f4901655004bbf05f67223435
+OK   Image: 49453568 bytes sha256=3b00c64cdaddf997176df89496091e7965a703e1cf5079a67b2117775f7c6596
+Kernel banner at offset 0x20226d8: Linux version 6.6.144-android15-8-rosemary-g2e2a4183fe1a-dirty (NBKERNEL@github-actions) (Ubuntu clang version 18.1.3 (1ubuntu1), Ubuntu LLD 18.1.3) # SMP PREEMPT 2026-12-27T22:11:39+07:00
+
+OK   Image.gz decompresses to Image and carries ARM64/Linux 6.6 markers
+OK   System.map: 7379949 bytes sha256=56552213ae6670b363d0dd7d66ba0c3f577e8eea50566e8a59c3b447c94d2457
+OK   System.map contains trusty_gz_log_probe (CONFIG_MTK_GZ_LOG=y linked)
+NOTE Module.symvers is absent (expected when no loadable =m modules are built)
+OK   .config: 247384 bytes sha256=402897765203228701bad12b3514afae67c92d25c1356c6904abdde993079062
+OK   .config contains CONFIG_MODULES=y
+OK   .config contains CONFIG_MODVERSIONS=y
+OK   .config contains CONFIG_LTO_CLANG_THIN=y
+OK   .config contains CONFIG_CFI_CLANG=y
+OK   .config contains CONFIG_KSU=y
+OK   .config contains CONFIG_WLAN_DRV_BUILD_IN=y
+OK   .config contains CONFIG_MTK_COMBO=y
+OK   .config contains CONFIG_MTK_FPSGO_V3=y
+OK   .config contains CONFIG_MTK_ECCCI_DRIVER=y
+OK   .config contains CONFIG_DEBUG_INFO_NONE=y
+OK   .config contains CONFIG_COMPAT=y
+OK   .config contains CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y
+OK   .config contains CONFIG_DMABUF_HEAPS=y
+OK   .config contains CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y
+OK   .config contains CONFIG_MTK_ION_COMPAT=y
+OK   .config contains CONFIG_MTK_GZ_LOG=y
+OK   .config contains CONFIG_MICROTRUST_TZ_LOG=y
+OK   .config contains CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=y
+OK   .config contains CONFIG_MTK_SECURE_MEM_SUPPORT=y
+OK   .config contains CONFIG_MTK_PROT_MEM_SUPPORT=y
+OK   .config contains CONFIG_MTK_PROT_MEM_SSHEAP_V2=y
+OK   .config contains CONFIG_TOUCHSCREEN_FOCALTECH_FT3418=y
+OK   .config contains CONFIG_TOUCHSCREEN_GOODIX_GT9886=y
+OK   .config contains CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=y
+OK   .config contains CONFIG_FPC_FINGERPRINT=y
+OK   .config contains CONFIG_GOODIX_FINGERPRINT=y
+OK   .config contains CONFIG_NFC_CHIP_SUPPORT=y
+OK   .config contains CONFIG_NFC_ST21NFC=y
+OK   .config contains CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=y
+OK   .config contains CONFIG_DEVICE_MODULES_PHY_MTK_UFS=y
+OK   .config contains CONFIG_DRM_PANEL_ROSEMARY_S6E8FC0=y
+OK   .config contains CONFIG_DRM_MEDIATEK_V2=y
+OK   .config has no DEBUG_INFO_BTF (compile-only override active)
+OK   Image contains mtk_ion_compat legacy /dev/ion marker
+OK   Image contains MTK UDC zlib (udc_lib) built-in marker
+OK   patched ION compat source, Kconfig, Makefile, defconfig, mt6785.dts root compatible, mt6785.dtsi touch pinctrl states, 18 stock DTBO fixup labels and SCP DVFS sshub supplies, stock-layout padded DTBO packer, safe AnyKernel3 packaging and built-in MTK UDC zlib rules verified (51326 bytes)
+OK   mt6785.dtb: 153224 bytes sha256=52e1800ffb43db12ace856201554f3d5d9190b935760146aa351e6075e8484d6
+OK   rosemary.dtbo: 15985 bytes sha256=d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff
+mt6785.dtb: model='MediaTek MT6785' compatible='mediatek,MT6785, mediatek,mt6785' nodes=657 props=3773 symbols=445
+OK   mt6785.dtb root compatible carries both stock 'mediatek,MT6785' and 6.6 driver 'mediatek,mt6785'
+OK   mt6785.dtb i2c0 carries all stock touch pinctrl states (ts_int/reset active/suspend, ts_i2c_mode, ts_eint_high)
+rosemary.dtbo: root_fragments=11 overlay_nodes=14 fragment_named_nodes=14 props=255 base_symbols=445
+Overlay resolution: root_fragments_resolved=11/11 fixup_entries=12 targets=['path:/', 'mt6360_typec', 'i2c7', 'charger', 'chosen', 'lk_charger', 'keypad', 'odm', 'pio', 'mtkfb', 'gpio']
+OK   mt6785.dtb scp_dvfs references stock sshub vcore/vsram regulators, dvfsrc-vscp supply and pmic phandle
+OK   all 18 stock DTBO fixup labels resolve and required base nodes/properties are valid for 6.6 two-cell pio IRQs
+COMPAT-WARN: pio uses #interrupt-cells=<2>; stock DTBO 4-cell pio interrupts become two 2-cell specs (IRQ index 0 preserves pin/type, extra/second spec is ignored or out-of-range); audited 6.6 consumers request index 0 only but NEEDS_DEVICE_TEST
+COMPAT-WARN: stock DTBO adds i2c0/touch@0 (focaltech,fts, reg 0x38) next to base i2c0/touchscreen@38 (focaltech,ft3418, reg 0x38); i2c_check_addr_busy rejects one of the duplicate 0x38 clients and stock 'focaltech,fts' does not match 6.6 focaltech-ft3418 (only 'focaltech,ft3418'); NEEDS_DEVICE_TEST
+COMPAT-WARN: CONFIG_TOUCHSCREEN_FOCALTECH_TOUCH is unset; stock 4.19 defconfig also did not enable it (it enabled CONFIG_TOUCHSCREEN_FTS for ft3418_i2c) and the 6.6 focaltech_touch driver matches root /touch (mediatek,touch/goodix,touch), not stock DTBO touch@0 focaltech,fts; legacy tpd driver intentionally not enabled, NEEDS_DEVICE_TEST
+COMPAT-WARN: stock DTBO overwrites goodix-gtx8@5d compatible with only 'goodix,gt9885' (drops 'goodix,gt9886'); 6.6 GT9886 driver matches both strings; NEEDS_DEVICE_TEST
+COMPAT-WARN: stock DTBO overwrites i2c0 pinctrl states with overlay-local nodes; its int_active contains malformed 'bias-pill-up' (ignored by 6.6 pinconf parser, so pull-up is lost); base ts_* states only apply when stock DTBO is absent; NEEDS_DEVICE_TEST
+COMPAT-WARN: irtx_pwm exists for stock DTBO fixup compatibility; CONFIG_MTK_IRTX_PWM_SUPPORT is unset and 6.6 mtk_irtx_pwm expects pwm-ch/pwm-data-invert/pwm-supply while stock uses pwm_ch/pwm_data_invert
+COMPAT-WARN: pmic_clock_buffer_ctrl uses stock compatible 'mediatek,pmic_clock_buffer'; CONFIG_MTK_CLKBUF_CTRL is unset and 6.6 clkbuf matches 'mediatek,mt6359p-clkbuf' under the PMIC mfd; node is fixup-passive
+NOTE irq_nfc root node is fixup-passive; 6.6 st21nfc binds i2c3/st21nfc@8 and uses irq-gpios GPIO31 directly (NEEDS_DEVICE_TEST)
+DMA heaps from DT: ['mtk_prot_region', 'mtk_prot_region-aligned', 'mtk_svp_page-uncached', 'mtk_svp_region', 'mtk_svp_region-aligned', 'mtk_tui_region', 'mtk_tui_region-aligned', 'mtk_wfd_region', 'mtk_wfd_region-aligned']
+DMA heaps dynamic: ['mtk_mm', 'mtk_mm-uncached', 'system', 'system-uncached']
+COMPAT-WARN: DMA heap names referenced by stock vendor gralloc or 6.6 kernel drivers but not registered by current DT/config: ['mtk_2d_fr_region', 'mtk_2d_fr_region-aligned', 'mtk_prot_page-uncached', 'mtk_wfd_page-uncached']
+Legacy ION heap system(0): backed by ['system', 'system-uncached']
+Legacy ION heap multimedia(10)/camera(12): backed by ['mtk_mm', 'mtk_mm-uncached']
+Legacy ION heap multimedia_sec(13): backed by ['mtk_svp_region', 'mtk_svp_region-aligned']
+Legacy ION heap multimedia_prot(16): backed by ['mtk_prot_region', 'mtk_prot_region-aligned']
+Legacy ION heap multimedia_2d_fr(17): UNSUPPORTED on this build/DT (allocations fail explicitly with -ENODEV)
+Legacy ION heap multimedia_wfd(18): backed by ['mtk_wfd_region', 'mtk_wfd_region-aligned']
+OK   legacy /dev/ion ABI provided by CONFIG_MTK_ION_COMPAT on top of 6.6 MTK DMA-BUF heaps (runtime ABI compatibility still NEEDS_DEVICE_TEST)
+COMPAT-WARN: MTK_ION_COMPAT limitations: secure INIT_ZERO (6.6 mtk_sec_heap has no zero path), ION_SYS_GET_PHYS, ION_MM_CONFIG_BUFFER/GET_IOVA and USE_PA cache sync return explicit errors; legacy 2d_fr/prot-page/wfd-page heaps remain unbacked (2D_FR hardcoded off in SSMR, PROT/WFD page SSMR sizes absent from DT)
+NOTE TUI driver disabled (# CONFIG_MICROTRUST_TUI_DRIVER is not set); secure ION paths needing it remain NEEDS_DEVICE_TEST
+COMPAT-WARN: mtk_svp_page-uncached is registered from DT, but the base DTB has no 'ssheap' platform node (only 'ssmr'), so ssheap_dev is never initialized and page-based secure allocations fail in ssheap_alloc_non_contig; NEEDS_DEVICE_TEST
+COMPAT-WARN: CONFIG_MTK_CAM_SECURITY_SUPPORT is not enabled; SSMR 2D_FR enable string in memory_ssmr_module.c stays off and vendor gralloc references mtk_2d_fr_region/ion_sec_heap_2d_fr
+OK   dtbo.img: 8388608 bytes sha256=5a3ee484c5791401c343c43dc7ba91ccf9c5005977c19181428a6d2cc04b4bfa
+dtbo.img header: magic=0xd7b7ab1e total_size=16049 header_size=32 entry_size=32 count=1 entries_offset=32 page_size=2048 version=0
+dtbo.img entry 0: size=15985 offset=64 id=0 rev=0 sha256=d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff
+OK   dtbo.img compact stock layout verified: entries_offset=32 first_dt_offset=64 logical_total_size=16049 padded_file_size=8388608 (stock ref logical total_size=50512 dt_size=50448)
+Boot v2 fit check (stock page/ramdisk/DT-table reference): Image.gz=19561232 kernel_offset=2048 ramdisk_offset=19564544 dtb_offset=59254784 aligned_end=59424768 headroom=7684096 bytes (7.328 MiB)
+COMPAT-WARN: new Image.gz (19561232 bytes) exceeds stock boot kernel section (16670459 bytes) by 2890773 bytes; boot v2 repack/DT-table layout and bootloader acceptance are unverified
+Built .ko files under out/: 0
+Compatibility warnings: 12
+STATIC VALIDATION PASSED (format/config only; boot compatibility NOT proven)
