@@ -1,0 +1,658 @@
+ROSEMARY KERNEL 6.6.144 — MASTER ENGINEERING REPORT
+Android 17 Porting, Kernel Development & Boot Failure Investigation
+
+Project: NBKernel / rosemary
+Device: Xiaomi Redmi Note 10S
+Codename: rosemary
+SoC: MediaTek MT6785
+Architecture: ARM64
+Target: Android 17 + Linux Kernel 6.6.144
+Document date: 29 December 2026
+Status: Kernel reportedly boots into TWRP; full Android boot remains unresolved.
+
+======================================================================
+1. PROJECT OBJECTIVE
+======================================================================
+
+The objective is to successfully port and operate Linux Kernel 6.6.144 on
+Xiaomi Redmi Note 10S (rosemary), replacing the existing Linux 4.19 kernel.
+
+This is a real kernel porting project, not a theoretical experiment.
+
+The final result must provide a fully functional Android 17 system,
+including:
+
+- Android userspace and init.
+- Display and touchscreen.
+- Storage and encryption.
+- Wi-Fi, Bluetooth and mobile networking.
+- eBPF and Android networking.
+- GPU acceleration.
+- Audio and microphone.
+- Camera.
+- Sensors.
+- Battery and power management.
+- MediaTek TEE and SCP.
+- KernelSU compatibility.
+- Recovery compatibility.
+
+Important: Successfully booting TWRP does not prove Android compatibility.
+
+======================================================================
+2. DEVICE INFORMATION
+======================================================================
+
+Device: Xiaomi Redmi Note 10S
+Model: M2101K7BNY
+Codename: rosemary
+SoC: MediaTek MT6785
+Architecture: ARM64
+Android: 17
+Android SDK: 37
+Target kernel: Linux 6.6.144
+Existing kernel: Linux 4.19
+Recovery: TWRP
+Root: KernelSU
+
+======================================================================
+3. PROJECT HISTORY AND CURRENT STATE
+======================================================================
+
+The development objective is to move from the original 4.19 kernel to a
+working 6.6.144 kernel.
+
+3.1 Kernel 6.6.144 recovery boot
+
+The 6.6 kernel has reportedly successfully reached TWRP.
+
+Reported working components:
+- Kernel boot.
+- Display.
+- Touchscreen.
+- ADB.
+- pstore.
+
+This proves that the kernel can initialize enough hardware to run the
+recovery environment.
+
+It does not establish that all Android-required drivers, services and
+interfaces work.
+
+3.2 Android boot failure
+
+Android does not complete its boot process with Kernel 6.6.144.
+
+A repeated failure involving netd, eBPF and AccECN has been identified
+as the primary current investigation target.
+
+Eight tombstones were reported to contain the same missing-program error.
+
+======================================================================
+4. PRIMARY INVESTIGATION: eBPF / NETD / AccECN
+======================================================================
+
+The reported error is:
+
+libnetd_updatable_init: Failed: Failed to get program from
+/sys/fs/bpf/netd_shared/prog_netd_sockops_accecn_option:
+No such file or directory
+
+It is followed by:
+
+SIGABRT
+
+The reported crashing component is:
+
+libnetd_updatable_init
+
+The missing BPF program is:
+
+prog_netd_sockops_accecn_option
+
+Expected location:
+
+/sys/fs/bpf/netd_shared/
+
+4.1 Possible root causes
+
+Investigate these possibilities independently:
+
+1. Missing kernel BPF functionality.
+2. Unsupported BPF program type.
+3. Missing sockops support.
+4. BPF verifier rejection.
+5. Incompatible BPF maps.
+6. Missing BTF information.
+7. Incompatible cgroup BPF configuration.
+8. netbpfload rejecting the program.
+9. Android userspace and kernel interface mismatch.
+10. SELinux or filesystem pinning problems.
+11. Incorrect service initialization order.
+12. A mismatch between the Tethering APEX and the kernel.
+
+Do not assume any possibility is confirmed without evidence.
+
+======================================================================
+5. PREVIOUS ASSISTANT'S DIAGNOSTIC FINDINGS
+======================================================================
+
+A previous assistant reported the following discovery:
+
+Reported API mismatch:
+
+netbpfload API level: 3609
+AccECN required level: 3700
+
+The assistant reported:
+- Android boot logs showed api:37/37.0/REL/3609.
+- Two instructions in the netbpfload binary allegedly enforce the value.
+- The AccECN program is skipped because its requirement is higher.
+- The netd library still requests the missing program.
+- On Kernel 4.19, the library reportedly does not request that program.
+
+IMPORTANT STATUS:
+These are reported findings from the previous assistant, not
+independently verified conclusions in this document.
+
+The actual binary, disassembly, source code and diagnostic archive must
+be inspected before accepting this explanation.
+
+Main question:
+Why does the userspace loader skip
+prog_netd_sockops_accecn_option while netd still expects it?
+
+Determine whether:
+- The loader never attempts loading it.
+- The loader explicitly rejects it based on API level.
+- The loader attempts loading but encounters a kernel error.
+- The BPF program loads but is not pinned correctly.
+- The library and loader come from incompatible software versions.
+
+Identify the exact execution path and error.
+
+======================================================================
+6. EXPERIMENTAL KERNELSU MODULE
+======================================================================
+
+The previous assistant created a reported test package:
+
+rosemary_k66_netbpfload_test1.zip
+
+According to its description, this is:
+- A KernelSU module.
+- Intended for Kernel 6.6 only.
+- Intended to modify netbpfload behavior.
+- Intended to collect diagnostic logs.
+- Not a flashable kernel ZIP.
+
+Reported diagnostic output directory:
+
+/data/local/tmp/k66diag
+
+The assistant explicitly stated that the module had not been tested
+on the phone.
+
+Required investigation before installation:
+1. Extract the archive.
+2. Inspect module.prop.
+3. Inspect service scripts.
+4. Inspect post-fs-data scripts.
+5. Inspect boot scripts.
+6. Inspect binary patches.
+7. Identify every modified file.
+8. Determine whether it modifies system binaries or configuration.
+9. Check its KernelSU compatibility.
+10. Check its uninstall and recovery behavior.
+11. Determine whether it changes only API filtering or other loader behavior.
+
+Do not install or activate it automatically.
+Do not assume it fixes the root cause.
+
+======================================================================
+7. DIAGNOSTIC ARCHIVE
+======================================================================
+
+Expected diagnostic filename:
+
+ANDROID66_BPF_DIAGNOSTICS.tar.gz
+
+The archive is intended to contain device information, kernel
+configuration, Android logs, tombstones and BPF diagnostics.
+
+Expected structure (not yet independently verified):
+
+KERNEL66_BPF_DIAGNOSTICS/
+|-- device.txt
+|-- system/
+|   |-- tethering_bpf.tar
+|-- kernel/
+|   |-- config.gz
+|   |-- kernel_release.txt
+|   |-- modules.txt
+|-- logs/
+|   |-- tar_errors.txt
+|   |-- logcat-all.txt
+|   |-- dmesg.txt
+|   |-- tombstones/
+|-- bpf_report.txt
+
+Archive inspection requirements:
+- Verify archive integrity.
+- List all files.
+- Identify missing and empty files.
+- Read tar_errors.txt.
+- Extract tethering_bpf.tar if present.
+- Inspect actual BPF ELF files.
+- Identify BPF program names and map names.
+- Inspect available netbpfload binaries.
+- Inspect libnetd_updatable.so if present.
+- Compare program requirements with kernel capabilities.
+- Preserve original files.
+
+Do not interpret an absent archive entry as proof that the
+corresponding file is absent from the device.
+
+======================================================================
+8. KERNEL CONFIGURATION INVESTIGATION
+======================================================================
+
+Inspect the actual Kernel 6.6 configuration.
+
+Relevant options include:
+
+CONFIG_BPF
+CONFIG_BPF_SYSCALL
+CONFIG_BPF_JIT
+CONFIG_CGROUP_BPF
+CONFIG_CGROUPS
+CONFIG_NET
+CONFIG_INET
+CONFIG_NET_SCHED
+CONFIG_DEBUG_INFO_BTF
+
+Also investigate:
+- BPF filesystem.
+- BPF program types.
+- BPF map types.
+- SOCK_OPS.
+- TCP options.
+- TCP congestion control.
+- cgroup hierarchy.
+- BTF availability.
+- BPF verifier capabilities.
+- Required networking hooks.
+
+Do not enable every option indiscriminately.
+Identify which features are actually required by Android 17 userspace.
+
+======================================================================
+9. KERNEL SOURCE INVESTIGATION
+======================================================================
+
+Inspect the real Kernel 6.6.144 source tree.
+
+Important directories:
+
+net/
+include/linux/
+include/uapi/
+kernel/bpf/
+drivers/net/
+arch/arm64/
+drivers/soc/mediatek/
+
+Investigate:
+- AccECN implementation.
+- SOCK_OPS implementation.
+- TCP networking hooks.
+- BPF syscall support.
+- BPF verifier.
+- BPF map implementations.
+- BTF.
+- MediaTek networking dependencies.
+
+If backports are required:
+- Identify the original upstream changes.
+- Identify the exact affected files.
+- Check compatibility with Linux 6.6.144.
+- Avoid unrelated changes.
+- Build and test after each meaningful modification.
+
+======================================================================
+10. MEDIATEK HARDWARE INVESTIGATION
+======================================================================
+
+Several previous recovery logs reportedly contained the following
+issues. These observations are not yet confirmed as Android boot blockers.
+
+10.1 TEE / Microtrust
+
+Reported messages:
+TEEI_BOOT_OK
+TEE is not ready
+
+Investigate:
+- TEE initialization.
+- Secure memory.
+- Shared memory.
+- Trusted application communication.
+- Kernel driver dependencies.
+
+10.2 CMDQ
+
+Investigate:
+- Command Queue initialization.
+- TEE dependencies.
+- Display command submission.
+- Interrupt handling.
+
+10.3 SCP
+
+Investigate:
+- SCP firmware loading.
+- Interprocessor communication.
+- Firmware compatibility.
+- Timeout and initialization errors.
+
+10.4 Audio
+
+Reported message:
+snd_soc_register_card fail
+
+Investigate:
+- ASoC registration.
+- Machine drivers.
+- Codec drivers.
+- Audio routing.
+- Device Tree dependencies.
+
+10.5 Other hardware
+
+Inspect:
+- GPU.
+- IOMMU.
+- Storage.
+- Camera.
+- Sensors.
+- CPU frequency.
+- Thermal management.
+- Battery charging.
+- Regulators.
+- Power domains.
+
+Do not attribute Android boot failure to these issues without
+Android-specific evidence.
+
+======================================================================
+11. DEVICE TREE INVESTIGATION
+======================================================================
+
+Inspect available DTS, DTSI and DTB files.
+
+Important areas:
+- Reserved memory.
+- CMA.
+- IOMMU.
+- Interrupts.
+- Clocks.
+- Regulators.
+- Power domains.
+- Storage.
+- Display.
+- Touchscreen.
+- GPU.
+- MediaTek subsystems.
+
+Verify compatibility between the target kernel and the existing
+Android vendor environment.
+
+Do not replace working hardware descriptions without evidence.
+
+======================================================================
+12. ANDROID USERSPACE INVESTIGATION
+======================================================================
+
+Investigate:
+
+init
+init.rc
+fstab
+SELinux
+vold
+APEX
+netd
+netbpfload
+Tethering
+BPF filesystem
+
+Determine:
+- Whether Android init reaches the expected stage.
+- Whether required filesystems are mounted.
+- Whether BPF filesystem is mounted correctly.
+- Whether Tethering APEX is available.
+- Whether netbpfload starts correctly.
+- Whether SELinux prevents loading or pinning programs.
+- Whether netd starts before its dependencies.
+- Whether Android binaries are compatible with Kernel 6.6.
+
+======================================================================
+13. ERROR PRIORITY CLASSIFICATION
+======================================================================
+
+Every issue must be classified:
+
+Critical: Prevents boot or crashes a critical service.
+Major: Breaks an important system function.
+Minor: Functionality issue without blocking boot.
+Warning: Insufficient evidence of an actual failure.
+
+Find the first critical event in chronological order.
+
+Do not confuse:
+- Recovery logs with Android logs.
+- Kernel 4.19 logs with Kernel 6.6 logs.
+- Warnings with fatal errors.
+- Compilation success with Android boot success.
+
+======================================================================
+14. GITHUB PROJECT AND DEVELOPMENT WORKFLOW
+======================================================================
+
+Known GitHub project:
+
+nadjmbo-pixel/NBKERNEL
+
+Previously reported branch:
+
+opencode/rosemary-5.10-work
+
+Previously reported commit:
+
+ed825ed
+
+Another reported status commit:
+
+bf84441
+
+These references are historical and must be checked against the
+live repository.
+
+Important:
+The branch name and commit history must not be assumed to represent
+the current 6.6.144 source.
+
+Required GitHub work:
+1. Inspect the actual repository.
+2. Identify the current branch.
+3. Identify the 6.6.144 source branch.
+4. Review recent commits.
+5. Review uncommitted changes.
+6. Inspect the project structure.
+7. Identify build scripts and toolchains.
+8. Identify existing device configuration.
+9. Identify DTB and image packaging.
+10. Preserve existing work.
+
+Do not overwrite or delete existing project changes.
+
+======================================================================
+15. ACTUAL REPAIR OBJECTIVES
+======================================================================
+
+After the diagnostic stage, move directly to source-level repair.
+
+Priority 1 — Android networking:
+Resolve the missing AccECN BPF program and netd crash.
+
+Priority 2 — Kernel compatibility:
+Resolve any proven BPF, cgroup, sockops or networking incompatibilities.
+
+Priority 3 — Android initialization:
+Verify init, mounts, APEX, SELinux and service dependencies.
+
+Priority 4 — MediaTek hardware:
+Investigate TEE, CMDQ, SCP, GPU, audio and power management.
+
+Priority 5 — Complete device compatibility:
+Validate camera, Wi-Fi, Bluetooth, sensors, storage and other hardware.
+
+Do not disable important features merely to make Android appear to boot.
+
+======================================================================
+16. BUILD AND VALIDATION
+======================================================================
+
+After source modifications:
+1. Validate the kernel configuration.
+2. Build the kernel.
+3. Inspect compilation errors.
+4. Verify the resulting kernel image.
+5. Verify DTB and required modules.
+6. Inspect boot image compatibility.
+7. Prepare a recoverable test package.
+8. Verify packaging before producing a flashable ZIP.
+
+Compilation success alone is not proof of a working kernel.
+
+Final boot validation checklist:
+[ ] Kernel 6.6.144 boots.
+[ ] TWRP works.
+[ ] Android init starts.
+[ ] Required partitions mount.
+[ ] Android services start.
+[ ] netbpfload loads required programs.
+[ ] AccECN program is available.
+[ ] netd runs without SIGABRT.
+[ ] Wi-Fi works.
+[ ] Mobile network works.
+[ ] Bluetooth works.
+[ ] Android reaches the launcher.
+[ ] Display and touchscreen work.
+[ ] Audio and microphone work.
+[ ] Camera works.
+[ ] GPU acceleration works.
+[ ] Battery and charging work.
+[ ] TEE and MediaTek services work.
+
+======================================================================
+17. STRICT ENGINEERING RULES
+======================================================================
+
+1. Never invent file contents.
+2. Never claim to have inspected a file that was not opened.
+3. Never claim a modification was made without actually modifying source.
+4. Never claim a build succeeded without executing it.
+5. Never claim Android boot succeeded without testing it.
+6. Never mix logs from different kernel versions.
+7. Never treat TWRP success as Android boot success.
+8. Never disable essential Android features to hide errors.
+9. Never replace working source files without preserving them.
+10. Never flash the phone without explicit user authorization.
+11. Never recommend returning to 4.19 as the final solution.
+12. Prefer actual repository changes over theoretical patches.
+13. Record every modification.
+14. Use organized Git commits where possible.
+15. Report limitations and missing evidence honestly.
+
+======================================================================
+18. REQUIRED REPORT FORMAT
+======================================================================
+
+At every development stage, report:
+
+WHAT WAS INSPECTED
+List the actual files, binaries, source directories and logs examined.
+
+WHAT WAS DISCOVERED
+Describe findings supported by evidence.
+
+EVIDENCE
+Include exact log lines, filenames, configuration values and source locations.
+
+WHAT REMAINS UNVERIFIED
+Clearly separate assumptions from confirmed findings.
+
+ROOT CAUSE
+Identify the actual cause only when supported by sufficient evidence.
+
+CHANGES PERFORMED
+List modified files and Git commits.
+
+BUILD RESULTS
+Report actual build output and generated artifacts.
+
+NEXT ACTION
+Identify the next concrete engineering task.
+
+======================================================================
+19. IMMEDIATE TASK — START FROM THE ACTUAL FILES
+======================================================================
+
+Begin with the diagnostic archive:
+
+ANDROID66_BPF_DIAGNOSTICS.tar.gz
+
+Also inspect the experimental package:
+
+rosemary_k66_netbpfload_test1.zip
+
+If available, inspect the complete previous diagnostic report.
+
+Do not begin by modifying kernel source.
+
+First establish the actual reason why:
+
+/sys/fs/bpf/netd_shared/prog_netd_sockops_accecn_option
+
+is missing.
+
+Then establish whether the fault belongs to:
+- Kernel 6.6.
+- Android userspace.
+- BPF loader.
+- Tethering APEX.
+- netd.
+- Kernel/userspace compatibility.
+
+After proving the root cause, continue directly with source-level fixes
+in the actual GitHub project.
+
+Do not stop at a theoretical report if actual code modification and
+building are possible.
+
+======================================================================
+20. FINAL PROJECT GOAL
+======================================================================
+
+Deliver a stable Linux Kernel 6.6.144 port for:
+
+Xiaomi Redmi Note 10S
+rosemary
+MediaTek MT6785
+Android 17
+
+The final objective is a fully operational Android 17 installation,
+not merely a kernel that reaches TWRP.
+
+The project is not complete until Android reaches its interface and
+the essential device functions are verified.
