@@ -201,10 +201,16 @@ Ramdisk:
 - Base FDT root declares `model = "MT6785"` and
   `compatible = "mediatek,MT6785"` (uppercase MT). Overlay FDT includes
   touch/display/camera/charging fragments and is 50,448 bytes.
-- The 6.6 `device-modules` source instead declares
+- The 6.6 `device-modules` source originally declared
   `compatible = "mediatek,mt6785"` (lowercase) and `rosemary.dtso` is 14,461
-  bytes. Compatibility of the 6.6 rebuilt `mt6785.dtb` and `rosemary.dtbo`
-  against this stock base/overlay layout has not been proven.
+  bytes. Remediation patch 0002 now makes the 6.6 root compatible
+  `"mediatek,MT6785", "mediatek,mt6785"` (stock-first), but the 6.6
+  `mt6785.dtb`/`rosemary.dtbo` still differ structurally from this stock
+  base/overlay (33 stock-overlay compatibles unmatched, overlay collisions, and
+  smaller overlay content: run 16 `dtbo.img` logical `total_size=16,049`,
+  entry 15,985 B, versus stock 50,512/50,448 B). Bootloader acceptance of the
+  repacked boot/DTBO layout has not been proven; see
+  `reports/DTB_DTBO_PARITY.md`.
 
 ## 5. `super` dynamic partition metadata
 
