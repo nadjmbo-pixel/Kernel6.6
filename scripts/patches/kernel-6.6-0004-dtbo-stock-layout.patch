@@ -1,0 +1,143 @@
+diff --git a/build.sh b/build.sh
+--- a/build.sh
++++ b/build.sh
+@@ -217,8 +217,9 @@
+ 	local dtbo="$OUT/$MTK_DTSTREE/mediatek/rosemary.dtbo"
+ 	if [[ -f "$dtbo" ]]; then
+ 		python3 "$SRC_DIR/scripts/mkdtboimg.py" create "$OUT/dtbo.img" \
+-			--page_size=2048 --id=0 "$dtbo" || return 1
+-		msg "Packed $OUT/dtbo.img"
++			--page_size=2048 --layout=compact --pad_to=8388608 \
++			--id=0 "$dtbo" || return 1
++		msg "Packed $OUT/dtbo.img (stock compact layout, 8 MiB partition padded)"
+ 	fi
+ }
+ 
+@@ -354,7 +355,7 @@
+ 		run_make "${TARGETS[@]}" "${OBJECTS[@]}" "${extra[@]}"
+ 		if ((${#TARGETS[@]})) && printf '%s\n' "${TARGETS[@]}" | grep -qx 'dtbs' && mtk_dts_configured; then
+ 			local dtbo="$OUT/$MTK_DTSTREE/mediatek/rosemary.dtbo"
+-			[[ -f "$dtbo" ]] && python3 "$SRC_DIR/scripts/mkdtboimg.py" create "$OUT/dtbo.img" --page_size=2048 --id=0 "$dtbo"
++			[[ -f "$dtbo" ]] && python3 "$SRC_DIR/scripts/mkdtboimg.py" create "$OUT/dtbo.img" --page_size=2048 --layout=compact --pad_to=8388608 --id=0 "$dtbo"
+ 		fi
+ 		msg "Built:${TARGETS[*]:+ ${TARGETS[*]}}${OBJECTS[*]:+ ${OBJECTS[*]}}"
+ 		return 0
+diff --git a/scripts/mkdtboimg.py b/scripts/mkdtboimg.py
+--- a/scripts/mkdtboimg.py
++++ b/scripts/mkdtboimg.py
+@@ -1,5 +1,13 @@
+ #!/usr/bin/env python3
+-"""Minimal Android DTBO image packager (dt_table_header v0)."""
++"""Minimal Android DTBO image packager (dt_table_header v0).
++
++The default layout page-aligns DT blobs after the table.  The optional
++--layout=compact mode matches the stock rosemary dtbo.img geometry: entries
++start immediately after the 32-byte header, DT blobs immediately after the
++entries, and total_size covers only header + entries + unpadded blobs.
++--pad_to pads the output file with zeros after that logical table, matching
++the stock partition-sized image while keeping header total_size exact.
++"""
+ 
+ import argparse
+ import os
+@@ -22,9 +30,26 @@
+     parser.add_argument("--version", type=lambda x: int(x, 0), default=0)
+     parser.add_argument("--id", dest="default_id", type=lambda x: int(x, 0), default=0)
+     parser.add_argument("--rev", dest="default_rev", type=lambda x: int(x, 0), default=0)
++    parser.add_argument(
++        "--layout",
++        choices=("page", "compact"),
++        default="page",
++        help="page: align DT blobs to page_size; compact: pack blobs after entries",
++    )
++    parser.add_argument(
++        "--pad_to",
++        type=lambda x: int(x, 0),
++        default=0,
++        help="Pad the output file with zeros up to this many bytes",
++    )
+     parser.add_argument("dtbos", nargs="+", help="Input .dtbo files")
+     args = parser.parse_args(argv)
+ 
++    if args.page_size <= 0:
++        parser.error("--page_size must be positive")
++    if args.pad_to < 0:
++        parser.error("--pad_to must be non-negative")
++
+     blobs = []
+     for path in args.dtbos:
+         with open(path, "rb") as f:
+@@ -32,17 +57,19 @@
+ 
+     count = len(blobs)
+     header_and_entries = HEADER_SIZE + count * ENTRY_SIZE
+-    offset = align_up(header_and_entries, args.page_size)
++    blob_alignment = 1 if args.layout == "compact" else args.page_size
++    offset = align_up(header_and_entries, blob_alignment)
+ 
+     entries = []
+     padded_blobs = []
+     for blob in blobs:
+-        padded_len = align_up(len(blob), args.page_size)
++        padded_len = align_up(len(blob), blob_alignment)
+         entries.append((len(blob), offset, args.default_id, args.default_rev, 0, 0, 0, 0))
+         padded_blobs.append(blob + b"\x00" * (padded_len - len(blob)))
+         offset += padded_len
+ 
+     total_size = offset
++    pad_after_entries = offset - sum(len(b) for b in padded_blobs) - header_and_entries
+     header = struct.pack(
+         ">8I",
+         DT_TABLE_MAGIC,
+@@ -55,23 +82,42 @@
+         args.version,
+     )
+ 
++    image = bytearray()
++    image += header
++    for entry in entries:
++        image += struct.pack(">8I", *entry)
++    if pad_after_entries:
++        image += b"\x00" * pad_after_entries
++    for blob in padded_blobs:
++        image += blob
++
++    if len(image) > args.pad_to > 0:
++        print(
++            f"dtbo image size {len(image)} exceeds --pad_to {args.pad_to}",
++            file=sys.stderr,
++        )
++        return 1
++    if args.pad_to > len(image):
++        image += b"\x00" * (args.pad_to - len(image))
++
+     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+     with open(args.output, "wb") as out:
+-        out.write(header)
+-        for entry in entries:
+-            out.write(struct.pack(">8I", *entry))
+-        pad_after_entries = align_up(header_and_entries, args.page_size) - header_and_entries
+-        if pad_after_entries:
+-            out.write(b"\x00" * pad_after_entries)
+-        for blob in padded_blobs:
+-            out.write(blob)
++        out.write(image)
+ 
++    print(
++        f"Wrote {args.output}: filesize={len(image)} total_size={total_size} "
++        f"layout={args.layout} entries_offset={HEADER_SIZE} count={count}"
++    )
+     return 0
+ 
+ 
+ def main() -> int:
+     if len(sys.argv) < 2 or sys.argv[1] != "create":
+-        print("Usage: mkdtboimg.py create <dtbo.img> [--page_size=2048] [--id=0] <overlay.dtbo>...", file=sys.stderr)
++        print(
++            "Usage: mkdtboimg.py create <dtbo.img> [--page_size=2048] [--id=0] "
++            "[--layout=page|compact] [--pad_to=0] <overlay.dtbo>...",
++            file=sys.stderr,
++        )
+         return 2
+     return cmd_create(sys.argv[2:])
+ 

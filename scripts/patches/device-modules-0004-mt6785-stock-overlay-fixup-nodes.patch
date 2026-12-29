@@ -1,0 +1,205 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6785.dtsi b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+index 8e973e0..fb60279 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6785.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+@@ -1319,6 +1319,104 @@
+ 		status = "okay";
+ 	};
+ 
++	/*
++	 * Nodes referenced by the stock HyperOS/Ship ROM MT6785 DTBO
++	 * (fixup labels).  Base values use the 6.6 two-cell pio interrupt
++	 * binding; the stock DTBO overrides them with its own values.
++	 */
++	dsi_te: dsi_te {
++		compatible = "mediatek, DSI_TE-eint", "mediatek, dsi_te-eint";
++		interrupt-parent = <&pio>;
++		interrupts = <43 IRQ_TYPE_EDGE_RISING>;
++		status = "okay";
++	};
++
++	gpio_usage_mapping: gpio_usage_mapping {
++		compatible = "mediatek,gpio_usage_mapping";
++		GPIO_SIM1_SIO = <&pio 0x80 0>;
++		GPIO_SIM1_SRST = <&pio 0x81 0>;
++		GPIO_SIM1_SCLK = <&pio 0x82 0>;
++		GPIO_SIM2_SCLK = <&pio 0x83 0>;
++		GPIO_SIM2_SRST = <&pio 0x84 0>;
++		GPIO_SIM2_SIO = <&pio 0x85 0>;
++		GPIO_SIM1_HOT_PLUG = <&pio 0x8c 0>;
++		GPIO_SIM2_HOT_PLUG = <&pio 0x8d 0>;
++	};
++
++	irq_nfc: irq_nfc {
++		compatible = "mediatek,irq_nfc-eint";
++		interrupt-parent = <&pio>;
++		interrupts = <31 IRQ_TYPE_LEVEL_HIGH>;
++		status = "okay";
++	};
++
++	irtx_pwm: irtx_pwm {
++		compatible = "mediatek,irtx-pwm";
++		pwm_ch = <0>;
++		pwm_data_invert = <0>;
++	};
++
++	msdc1_ins: msdc1_ins {
++		interrupt-parent = <&pio>;
++		interrupts = <8 IRQ_TYPE_LEVEL_LOW>;
++		status = "okay";
++	};
++
++	pmic_clock_buffer_ctrl: pmic_clock_buffer_ctrl {
++		compatible = "mediatek,pmic_clock_buffer";
++		mediatek,clkbuf-quantity = <7>;
++		mediatek,clkbuf-config = <2 1 1 2 0 0 1>;
++		mediatek,clkbuf-output-impedance = <4 4 4 4 0 0 4>;
++		mediatek,clkbuf-controls-for-desense = <0 4 0 3 0 0 0>;
++	};
++
++	smart_pa: smart_pa {
++		interrupt-parent = <&pio>;
++		interrupts = <69 IRQ_TYPE_LEVEL_LOW>;
++		status = "okay";
++	};
++
++	subpmic_pmu_eint: mt6360_pmu_eint {
++		interrupt-parent = <&pio>;
++		interrupts = <16 IRQ_TYPE_EDGE_FALLING>;
++		status = "okay";
++	};
++
++	tcpc_pd: tcpc_pd {
++		interrupt-parent = <&pio>;
++		interrupts = <7 IRQ_TYPE_EDGE_FALLING>;
++		status = "okay";
++	};
++
++	thermal_message: thermal-message {
++		board-sensor = "VIRTUAL-SENSOR";
++	};
++
++	touch: touch {
++		compatible = "goodix,touch", "mediatek,touch";
++		interrupt-parent = <&pio>;
++		interrupts = <1 IRQ_TYPE_EDGE_FALLING>;
++		focaltech,eint-gpio = <&pio 1 0>;
++		focaltech,reset-gpio = <&pio 2 0>;
++		vtouch-supply = <&mt_pmic_vtp_ldo_reg>;
++		tpd-resolution = <1080 2160>;
++		lcm-resolution = <1080 2160>;
++		tpd-cfg-version = "config19";
++		tpd-max-touch-num = <10>;
++		tpd-filter-enable = <0>;
++		tpd-filter-pixel-density = <0xa8>;
++		tpd-filter-custom-prameters =
++			<0 0 0 0 0 0 0 0 0 0 0 0>;
++		tpd-filter-custom-speed = <0 0 0>;
++		status = "okay";
++	};
++
++	xiaomi_touch: xiaomi-touch {
++		compatible = "xiaomi-touch";
++		touch,name = "xiaomi-touch";
++		status = "okay";
++	};
++
+ 	utos: utos {
+ 		compatible = "microtrust,utos";
+ 		microtrust,real-drv = <1>;
+@@ -1454,6 +1552,15 @@
+ 				};
+ 			};
+ 
++			i2c1_pins: i2c1-pins {
++				pins-bus {
++					pinmux = <PINMUX_GPIO61__FUNC_SCL1>,
++						 <PINMUX_GPIO62__FUNC_SDA1>;
++					bias-pull-up;
++					input-enable;
++				};
++			};
++
+ 			ts_int_active: ts_int_active {
+ 				pins_cmd_dat {
+ 					pinmux = <PINMUX_GPIO1__FUNC_GPIO1>;
+@@ -1697,7 +1804,7 @@
+ 			clocks = <&clk26m>, <&clk26m>;
+ 			clock-names = "spi", "wrap";
+ 
+-			pmic: mt6359p {
++			pmic: main_pmic: mt6359p {
+ 				compatible = "mediatek,mt6359p";
+ 				interrupt-controller;
+ 				#interrupt-cells = <2>;
+@@ -2288,6 +2395,44 @@
+ 			};
+ 		};
+ 
++		i2c1: i2c@11008000 {
++			compatible = "mediatek,mt6781-i2c",
++				     "mediatek,mt8183-i2c";
++			reg = <0 0x11008000 0 0x1000>,
++			      <0 0x11000100 0 0x80>;
++			interrupts = <GIC_SPI 106 IRQ_TYPE_LEVEL_LOW>;
++			clocks = <&infracfg_ao INFRACFG_AO_I2C1_CG>,
++				 <&infracfg_ao INFRACFG_AO_AP_DMA_CG>;
++			clock-names = "main", "dma";
++			clock-div = <1>;
++			clock-frequency = <400000>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&i2c1_pins>;
++			scl-gpio-id = <61>;
++			sda-gpio-id = <62>;
++			mediatek,use-open-drain;
++			#address-cells = <1>;
++			#size-cells = <0>;
++			status = "okay";
++		};
++
++		i2c8: i2c@1101b000 {
++			compatible = "mediatek,mt6781-i2c",
++				     "mediatek,mt8183-i2c";
++			reg = <0 0x1101b000 0 0x1000>,
++			      <0 0x11000780 0 0x80>;
++			interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_LOW>;
++			clocks = <&infracfg_ao INFRACFG_AO_I2C8_CG>,
++				 <&infracfg_ao INFRACFG_AO_AP_DMA_CG>;
++			clock-names = "main", "dma";
++			clock-div = <1>;
++			clock-frequency = <400000>;
++			mediatek,use-open-drain;
++			#address-cells = <1>;
++			#size-cells = <0>;
++			status = "okay";
++		};
++
+ 		i2c3: i2c@1100f000 {
+ 			compatible = "mediatek,mt6781-i2c",
+ 				     "mediatek,mt8183-i2c";
+@@ -2391,7 +2536,7 @@
+ 			#size-cells = <0>;
+ 			status = "okay";
+ 
+-			subpmic_mtk: mt6360@34 {
++			subpmic_mtk: mt6360_pmu: mt6360@34 {
+ 				compatible = "mediatek,mt6360";
+ 				reg = <0x34>;
+ 				pinctrl-names = "default";
+@@ -2497,14 +2642,14 @@
+ 						regulator-always-on;
+ 					};
+ 
+-					mt6360_ldo1: ldo1 {
++					mt6360_ldo1: mt_pmic_vfp_ldo_reg: ldo1 {
+ 						regulator-compatible = "LDO1";
+ 						regulator-name = "VFP";
+ 						regulator-min-microvolt = <1200000>;
+ 						regulator-max-microvolt = <3600000>;
+ 					};
+ 
+-					mt6360_ldo2: ldo2 {
++					mt6360_ldo2: mt_pmic_vtp_ldo_reg: ldo2 {
+ 						regulator-compatible = "LDO2";
+ 						regulator-name = "vtp";
+ 						regulator-min-microvolt = <3000000>;

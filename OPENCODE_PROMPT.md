@@ -9,9 +9,11 @@ Owner ROM/device files folder:
 https://drive.google.com/drive/folders/1ALew8wFYa4cDt6bAzhOAbkBVcOf1tXdI
 
 ## Read first
+- `OPENCODE_REMEDIATION_EXECUTION.md` — mandatory immediate upstream integration and P0 remediation task; execute it after reading all existing instructions.
 Read `AGENTS.md`, `README.md`, `PROJECT_SPEC.md`, `UPSTREAMS.md`, `BUILD_GUIDE.md`, `ROM_ANALYSIS.md`, `DEVICE_TREE.md`, `VENDOR_MODULES.md`, `KERNELSU.md`, `COMPATIBILITY.md`, `TESTING.md`, and `FLASHING.md`.
 
 ## Execute in this order
+0. Execute `OPENCODE_REMEDIATION_EXECUTION.md`: pin and inspect its read-only upstream references, implement evidence-backed P0 fixes, update the required reports, and run cloud CI. Do not stop at producing another plan.
 1. Check access to the Google Drive folder. If access is denied, stop and tell the owner to grant Viewer access via "Anyone with the link" or authenticate using the owner's own Google account in this runtime. Do not ask for credentials in chat.
 2. Inspect the folder listing and identify ROM archives and device files. Do not download the full multi-gigabyte ROM until you know which files are needed and have checked available disk space.
 3. Inventory the ROM archive first. Extract only necessary images. Hash all inputs.

@@ -1,0 +1,11 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6785.dts b/arch/arm64/boot/dts/mediatek/mt6785.dts
+index c4f84bb..0a4c2ae 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6785.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6785.dts
+@@ -9,5 +9,5 @@
+ 
+ / {
+ 	model = "MediaTek MT6785";
+-	compatible = "mediatek,mt6785";
++	compatible = "mediatek,MT6785", "mediatek,mt6785";
+ };

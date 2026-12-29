@@ -1,0 +1,16 @@
+diff --git a/Makefile b/Makefile
+index 33c0f32..a2d7099 100644
+--- a/Makefile
++++ b/Makefile
+@@ -773,6 +773,11 @@ export DEVICE_MODULES_REL_DIR DEVICE_MODULES_PATH
+ ifeq ($(KBUILD_EXTMOD),)
+ ifeq ($(CONFIG_DEVICE_MODULES_ALLOW_BUILTIN),y)
+ drivers-y += $(DEVICE_MODULES_REL_DIR)/
++# NBKERNEL: the stock 4.19 udc_lib.ko cannot load into 6.6; build the real
++# in-tree MTK UDC zlib library built-in when ECCCI is built-in.
++ifeq ($(CONFIG_MTK_ECCCI_DRIVER),y)
++drivers-y += mediatek_modules/udc/
++endif
+ ifeq ($(CONFIG_WLAN_DRV_BUILD_IN),y)
+ export CONFIG_MTK_COMBO_WIFI_HIF := axi
+ export MTK_COMBO_CHIP := CONNAC

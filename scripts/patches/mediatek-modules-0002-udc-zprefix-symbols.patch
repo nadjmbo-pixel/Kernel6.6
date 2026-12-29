@@ -1,0 +1,14 @@
+diff --git a/udc/Kbuild b/udc/Kbuild
+index 37ba0a6..c8b95cb 100644
+--- a/udc/Kbuild
++++ b/udc/Kbuild
+@@ -22,7 +22,8 @@ udc_lib-y += \
+ 	udc_lib_main.o
+ 
+ ccflags-y += \
+-	-DZ_SOLO
++	-DZ_SOLO \
++	-DZ_PREFIX
+ 
+ ccflags-y += \
+ 	-I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/eccci/udc \
