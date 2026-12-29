@@ -49,6 +49,10 @@ grep -q '^obj-$(CONFIG_MTK_ION_COMPAT) += mtk_ion_compat.o$' \
   "${DEV}/drivers/dma-buf/heaps/Makefile"
 grep -q '^CONFIG_MTK_ION_COMPAT=y$' \
   "${KERN}/arch/arm64/configs/rosemary_66_defconfig"
+grep -q '^CONFIG_MTK_GZ_LOG=y$' \
+  "${KERN}/arch/arm64/configs/rosemary_66_defconfig"
+grep -q '^CONFIG_MICROTRUST_TZ_LOG=y$' \
+  "${KERN}/arch/arm64/configs/rosemary_66_defconfig"
 grep -q '^[[:space:]]*compatible = "mediatek,MT6785", "mediatek,mt6785";$' \
   "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dts"
 grep -q '^[[:space:]]*ts_int_active: ts_int_active {$' \

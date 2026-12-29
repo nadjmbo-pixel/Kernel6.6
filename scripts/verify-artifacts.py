@@ -535,6 +535,28 @@ def self_test(artifacts_dir: Path) -> int:
         expect_rc=1,
         must_contain=("expected config option missing: CONFIG_MTK_ION_COMPAT=y",),
     )
+    bad_gz_config = original[config_rel].replace(
+        b"CONFIG_MTK_GZ_LOG=y\n", b"# CONFIG_MTK_GZ_LOG is not set\n"
+    )
+    if bad_gz_config == original[config_rel]:
+        fail("self-test setup: CONFIG_MTK_GZ_LOG=y not present in .config")
+    run_case(
+        "config-missing-mtk-gz-log",
+        mutations={config_rel: bad_gz_config},
+        expect_rc=1,
+        must_contain=("expected config option missing: CONFIG_MTK_GZ_LOG=y",),
+    )
+    bad_tz_config = original[config_rel].replace(
+        b"CONFIG_MICROTRUST_TZ_LOG=y\n", b"# CONFIG_MICROTRUST_TZ_LOG is not set\n"
+    )
+    if bad_tz_config == original[config_rel]:
+        fail("self-test setup: CONFIG_MICROTRUST_TZ_LOG=y not present in .config")
+    run_case(
+        "config-missing-microtrust-tz-log",
+        mutations={config_rel: bad_tz_config},
+        expect_rc=1,
+        must_contain=("expected config option missing: CONFIG_MICROTRUST_TZ_LOG=y",),
+    )
     run_case(
         "config-debug-info-btf-enabled",
         mutations={config_rel: original[config_rel] + b"CONFIG_DEBUG_INFO_BTF=y\n"},
@@ -705,7 +727,7 @@ def self_test(artifacts_dir: Path) -> int:
         must_contain=("does not fit 64 MiB boot partition",),
     )
 
-    print("SELFTEST PASSED (22 fixtures; baseline + 21 negative/mutation checks)")
+    print("SELFTEST PASSED (24 fixtures; baseline + 23 negative/mutation checks)")
     return 0
 
 
@@ -774,6 +796,8 @@ def main() -> int:
         "CONFIG_DMABUF_HEAPS=y",
         "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=y",
         "CONFIG_MTK_ION_COMPAT=y",
+        "CONFIG_MTK_GZ_LOG=y",
+        "CONFIG_MICROTRUST_TZ_LOG=y",
         "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=y",
         "CONFIG_MTK_SECURE_MEM_SUPPORT=y",
         "CONFIG_MTK_PROT_MEM_SUPPORT=y",
@@ -846,8 +870,14 @@ def main() -> int:
         makefile_text = (dev_heaps / "Makefile").read_text(encoding="utf-8", errors="replace")
         if "obj-$(CONFIG_MTK_ION_COMPAT) += mtk_ion_compat.o" not in makefile_text:
             fail("patched device-modules heaps Makefile lacks mtk_ion_compat.o build rule")
-        if "CONFIG_MTK_ION_COMPAT=y" not in kern_defconfig.read_text(encoding="utf-8", errors="replace"):
-            fail("patched rosemary_66_defconfig lacks CONFIG_MTK_ION_COMPAT=y")
+        defconfig_text = kern_defconfig.read_text(encoding="utf-8", errors="replace")
+        for expected in (
+            "CONFIG_MTK_ION_COMPAT=y",
+            "CONFIG_MTK_GZ_LOG=y",
+            "CONFIG_MICROTRUST_TZ_LOG=y",
+        ):
+            if expected not in defconfig_text:
+                fail(f"patched rosemary_66_defconfig lacks {expected}")
         mt6785_dts = (
             Path.cwd()
             / "work/upstream/device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts"
