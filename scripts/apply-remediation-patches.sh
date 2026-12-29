@@ -57,6 +57,7 @@ grep -q '^[[:space:]]*pinctrl-6 = <&ts_eint_high>;$' \
   "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
 for label in dsi_te gpio_usage_mapping i2c1 i2c8 irq_nfc irtx_pwm \
   main_pmic msdc1_ins mt6360_pmu mt_pmic_vfp_ldo_reg mt_pmic_vtp_ldo_reg \
+  mt6359p_vcore_sshub_reg mt6359p_vsram_others_sshub_ldo \
   pmic_clock_buffer_ctrl smart_pa subpmic_pmu_eint tcpc_pd thermal_message \
   touch xiaomi_touch; do
   if ! grep -q "^[[:space:]]*\([[:alnum:]_-]*: \)*${label}: " \
@@ -73,6 +74,25 @@ grep -q '^[[:space:]]*i2c8: i2c@1101b000 {$' \
   "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
 grep -q '^[[:space:]]*pmic: main_pmic: mt6359p {$' \
   "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*dvfsrc-vscp-supply = <&dvfsrc_vscp>;$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*sshub-vcore-supply = <&mt6359p_vcore_sshub_reg>;$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*sshub-vsram-supply = <&mt6359p_vsram_others_sshub_ldo>;$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*mt6359p_vcore_sshub_reg: buck-vcore-sshub {$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+grep -q '^[[:space:]]*mt6359p_vsram_others_sshub_ldo: ldo-vsram-others-sshub {$' \
+  "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"
+if ! awk '
+  /^[[:space:]]*scp_dvfs: scp_dvfs \{/ { in_scp = 1 }
+  in_scp && /^[[:space:]]*pmic = <&pmic>;/ { found = 1 }
+  in_scp && /^[[:space:]]\};/ { in_scp = 0 }
+  END { exit found ? 0 : 1 }
+' "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"; then
+  echo "ERROR: mt6785.dtsi scp_dvfs node lacks pmic = <&pmic> phandle" >&2
+  exit 1
+fi
 grep -q 'NBKERNEL safety: never stage dtbo/vendor_dlkm/system_dlkm images.' \
   "${KERN}/build.sh"
 grep -q 'NBKERNEL safety: reject the unreviewed upstream tuna example template.' \
@@ -106,7 +126,7 @@ printf '    %s\n' \
   "device-modules/drivers/dma-buf/heaps/Kconfig" \
   "device-modules/drivers/dma-buf/heaps/Makefile" \
   "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)" \
-  "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi (stock touch pinctrl states on i2c0 + 18 stock DTBO fixup labels)" \
+  "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi (stock touch pinctrl states on i2c0 + 18 stock DTBO fixup labels + SCP DVFS sshub supplies/regulators)" \
   "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig" \
   "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected; DTBO compact stock layout + 8 MiB pad)" \
   "kernel-6.6/scripts/mkdtboimg.py (compact entries/blobs layout and --pad_to support)" \

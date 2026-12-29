@@ -478,6 +478,7 @@ def self_test(artifacts_dir: Path) -> int:
             "COMPAT-WARN: new Image.gz",
             "mtk_svp_page-uncached is registered from DT",
             "all 18 stock DTBO fixup labels resolve",
+            "mt6785.dtb scp_dvfs references stock sshub vcore/vsram regulators",
         ),
         must_not_contain=("COMPAT-WARN: dtbo.img",),
     )
@@ -584,6 +585,16 @@ def self_test(artifacts_dir: Path) -> int:
         mutations={dtb_rel: mutate_replace(dtb_rel, b"i2c1\x00", b"i2cX\x00")},
         expect_rc=1,
         must_contain=("stock overlay target labels absent from new base",),
+    )
+    run_case(
+        "dtb-scp-dvfs-sshub-regulator-name-mismatch",
+        mutations={
+            dtb_rel: mutate_replace(
+                dtb_rel, b"vcore_sshub\x00", b"vcore_sshuX\x00"
+            )
+        },
+        expect_rc=1,
+        must_contain=("buck-vcore-sshub 'regulator-name'",),
     )
     run_case(
         "dtb-missing-dma-heap-name-warning",
@@ -694,7 +705,7 @@ def self_test(artifacts_dir: Path) -> int:
         must_contain=("does not fit 64 MiB boot partition",),
     )
 
-    print("SELFTEST PASSED (21 fixtures; baseline + 20 negative/mutation checks)")
+    print("SELFTEST PASSED (22 fixtures; baseline + 21 negative/mutation checks)")
     return 0
 
 
@@ -869,6 +880,11 @@ def main() -> int:
             "irq_nfc: irq_nfc {",
             "irtx_pwm: irtx_pwm {",
             "pmic: main_pmic: mt6359p {",
+            "dvfsrc-vscp-supply = <&dvfsrc_vscp>;",
+            "sshub-vcore-supply = <&mt6359p_vcore_sshub_reg>;",
+            "sshub-vsram-supply = <&mt6359p_vsram_others_sshub_ldo>;",
+            "mt6359p_vcore_sshub_reg: buck-vcore-sshub {",
+            "mt6359p_vsram_others_sshub_ldo: ldo-vsram-others-sshub {",
             "msdc1_ins: msdc1_ins {",
             "subpmic_mtk: mt6360_pmu: mt6360@34 {",
             "mt6360_ldo1: mt_pmic_vfp_ldo_reg: ldo1 {",
@@ -932,8 +948,9 @@ def main() -> int:
             fail("patched kernel Makefile lacks mediatek_modules/udc built-in rule")
         print(
             "OK   patched ION compat source, Kconfig, Makefile, defconfig, "
-            "mt6785.dts root compatible, mt6785.dtsi touch pinctrl states and "
-            "18 stock DTBO fixup labels, stock-layout padded DTBO packer, safe "
+            "mt6785.dts root compatible, mt6785.dtsi touch pinctrl states, "
+            "18 stock DTBO fixup labels and SCP DVFS sshub supplies, "
+            "stock-layout padded DTBO packer, safe "
             "AnyKernel3 packaging and built-in "
             f"MTK UDC zlib rules verified ({ion_driver.stat().st_size} bytes)"
         )
@@ -1214,6 +1231,57 @@ def main() -> int:
     require_cells(i2c8, "#address-cells", [1])
     require_cells(i2c8, "#size-cells", [0])
     require_prop_string(i2c8, "status", "okay")
+
+    scp_dvfs = require_path(base_symbols["scp_dvfs"])
+    require_compat(scp_dvfs, "mediatek,scp_dvfs")
+    require_cells(scp_dvfs, "dvfsrc-opp-num", [6])
+    for symbol, supply_prop in (
+        ("pmic", "pmic"),
+        ("dvfsrc_vscp", "dvfsrc-vscp-supply"),
+    ):
+        target = require_path(base_symbols[symbol])
+        target_phandle = prop_cells(target.props.get("phandle", b""))
+        if len(target_phandle) != 1:
+            fail(f"mt6785.dtb {symbol} lacks single-cell phandle")
+        if prop_cells(scp_dvfs.props.get(supply_prop, b"")) != target_phandle:
+            fail(
+                f"scp_dvfs {supply_prop} does not reference expected {symbol} node"
+            )
+    for symbol, node_name, reg_name, vmin, vmax, supply_prop in (
+        (
+            "mt6359p_vcore_sshub_reg",
+            "buck-vcore-sshub",
+            "vcore_sshub",
+            400000,
+            1193750,
+            "sshub-vcore-supply",
+        ),
+        (
+            "mt6359p_vsram_others_sshub_ldo",
+            "ldo-vsram-others-sshub",
+            "vsram_others_sshub",
+            500000,
+            1193750,
+            "sshub-vsram-supply",
+        ),
+    ):
+        regulator = require_path(base_symbols[symbol])
+        if regulator.name != node_name:
+            fail(f"scp_dvfs sshub regulator node {regulator.name!r} != {node_name!r}")
+        require_prop_string(regulator, "regulator-name", reg_name)
+        require_cells(regulator, "regulator-min-microvolt", [vmin])
+        require_cells(regulator, "regulator-max-microvolt", [vmax])
+        regulator_phandle = prop_cells(regulator.props.get("phandle", b""))
+        if len(regulator_phandle) != 1:
+            fail(f"scp_dvfs sshub regulator {symbol} lacks single-cell phandle")
+        if prop_cells(scp_dvfs.props.get(supply_prop, b"")) != regulator_phandle:
+            fail(
+                f"scp_dvfs sshub regulator {supply_prop} does not reference {symbol}"
+            )
+    print(
+        "OK   mt6785.dtb scp_dvfs references stock sshub vcore/vsram regulators, "
+        "dvfsrc-vscp supply and pmic phandle"
+    )
 
     if prop_cells(touch_pio.props.get("#interrupt-cells", b"")) != [2]:
         fail("mt6785.dtb pio #interrupt-cells is not 2; 6.6 eint xlate expects 2-cell specs")

@@ -1,0 +1,40 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6785.dtsi b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+--- a/arch/arm64/boot/dts/mediatek/mt6785.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+@@ -851,6 +851,10 @@
+ 			      "clk_pll_6",
+ 			      "clk_pll_7";
+ 		dvfsrc-opp-num = <6>;
++		dvfsrc-vscp-supply = <&dvfsrc_vscp>;
++		sshub-vcore-supply = <&mt6359p_vcore_sshub_reg>;
++		sshub-vsram-supply = <&mt6359p_vsram_others_sshub_ldo>;
++		pmic = <&pmic>;
+ 		dvfs-opp =
+ 			/* vcore   vsram   uv   rc  spm   freq mux */
+ 			< 575000  800000  0xff 0x0 0x0   110  1>,
+@@ -1851,6 +1855,12 @@
+ 						regulator-always-on;
+ 					};
+ 
++					mt6359p_vcore_sshub_reg: buck-vcore-sshub {
++						regulator-name = "vcore_sshub";
++						regulator-min-microvolt = <400000>;
++						regulator-max-microvolt = <1193750>;
++					};
++
+ 					mt6359p_vproc2_reg: buck-vproc2 {
+ 						regulator-name = "vproc2";
+ 						regulator-min-microvolt = <400000>;
+@@ -1942,6 +1952,12 @@
+ 						regulator-always-on;
+ 					};
+ 
++					mt6359p_vsram_others_sshub_ldo: ldo-vsram-others-sshub {
++						regulator-name = "vsram_others_sshub";
++						regulator-min-microvolt = <500000>;
++						regulator-max-microvolt = <1193750>;
++					};
++
+ 					mt6359p_vsram_proc2_reg: ldo-vsram-proc2 {
+ 						regulator-name = "vsram_proc2";
+ 						regulator-min-microvolt = <500000>;
