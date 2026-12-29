@@ -56,7 +56,14 @@ authorizes flashing or device-side testing.
   six stock touch pinctrl states under `pio` and links them on `i2c0`
   (commit `ab4aa0e`); cloud run `52278955055` (8-patch set) compile/link/
   validation succeeded with the states verified in built `mt6785.dtb`.
-  `met_drv_v3` remains unintegrated.
+  Remediation patch `device-modules-0004-mt6785-stock-overlay-fixup-nodes.patch`
+  (SHA-256 `bfb8d7d085aedb8f444084a92eca3c22042b36d935d64600022dd26fb94da1e0`,
+  commit `435ea0c`) adds the 18 stock-overlay fixup labels/nodes and `i2c1`/
+  `i2c8`/`i2c1_pins` to `mt6785.dtsi`; cloud run `52295852587` (9-patch set)
+  compile/link/validation succeeded with `build-status.txt=0`,
+  `validation-status.txt=0`, 15 compatibility warnings, and all 49 stock
+  overlay fixup labels resolving in the built `mt6785.dtb` (655 nodes,
+  3,756 properties, 443 symbols). `met_drv_v3` remains unintegrated.
 - Kernel `drivers/Kconfig` sources `drivers/kernelsu/Kconfig` and
   `drivers/Makefile` adds `obj-$(CONFIG_KSU) += kernelsu/`.
 - `rosemary_66_defconfig` enables `CONFIG_KSU=y`, `CONFIG_LTO_CLANG_THIN=y`,
@@ -79,18 +86,31 @@ authorizes flashing or device-side testing.
   SHA-256 `5996d4e3174271c60bc1b6004e32888ae34368325582314053994f6ec3bb4781`.
 
 
-## Additional read-only remediation references (pinned 2026-12-28)
+## Additional read-only remediation references (pinned 2026-12-28, audited 2026-12-29)
 
-These repositories are reference-only. They must be cloned under `work/upstream/references/`, never merged wholesale, and never pushed to. Inspect their license and relevant source provenance before adapting any code. The exact immutable commits were verified through GitHub on 2026-12-28.
+These seven repositories are **read-only comparison references**. They are
+checkouts under `work/upstream/references/`, are not git submodules, are
+never merged wholesale, and are never pushed to. Exact immutable commits and
+license/SPDX details below were verified from each local checkout on
+2026-12-29. **No source code was copied or adapted from any of these seven
+references into the project patches**: the reviewed patches in
+`scripts/patches/` were authored against the pinned 6.6 build source and the
+owner's stock ROM evidence; the references were used only to confirm
+behavior, API evolution, license terms and limitations.
 
-| Name | URL | Ref | Exact commit | Purpose / warning | Local reference path |
-|---|---|---|---|---|---|
-| rosemary legacy kernel | https://github.com/ramabondanp/kernel_xiaomi_rosemary | `R` | `73e4193336fa468af3e3952fb933fb2bbd1e5943` | Exact rosemary/MT6785 4.19 reference for DTS, ION, Trusted Memory and SSMR; audit license and exact paths | `work/upstream/references/kernel_xiaomi_rosemary` |
-| Realme MT6785 kernel | https://github.com/realme-mt6785-devs/android_kernel_realme_mt6785 | `lineage-24.0` | `f957aea259276cf05288ffa13dc3167dd5f2183d` | MT6785 Trusted Memory/SSMR/ION/UFS reference; hardware/vendor variant may differ | `work/upstream/references/android_kernel_realme_mt6785` |
-| rosemary device tree/config | https://github.com/xiaomi-mt6785-dev/android_device_xiaomi_rosemary | `lineage-24.0` | `ebc22a8b6b6035477b928db23b1d42542781317f` | Device build config and hardware declarations; not proof of owner's HyperOS stack | `work/upstream/references/android_device_xiaomi_rosemary` |
-| rosemary proprietary vendor metadata | https://github.com/xiaomi-mt6785-dev/proprietary_vendor_xiaomi_rosemary | `lineage-24.0` | `c9ac48f57ae7992c5d9f2ca6cc114557d7c54dac` | Inspect manifests/config only; do not publish or copy proprietary blobs | `work/upstream/references/proprietary_vendor_xiaomi_rosemary` |
-| Xiaomi MI memory/UFS example | https://github.com/projects-nexus/nexus_kernel_xiaomi_sm8250 | commit | `d26c193dcd97812a9a565ac40fe5092cc9a18fbf` | Qualcomm SM8250 only; conceptual reference, not MT6785 drop-in code | `work/upstream/references/nexus_kernel_xiaomi_sm8250` |
-| MediaTek secure heap example | https://github.com/MotorolaMobilityLLC/kernel-mtk | commit | `4cbe43fe20dc19b9c5218553468efb3b868567c5` | Different platform; inspect secure heap/SSHEAP API evolution only | `work/upstream/references/kernel-mtk` |
-| Current MT6785 Linux 6.6 base | https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6 | commit | `2e2a4183fe1a63d1fd0f714d0f830cb951de5010` | Compare against the project's existing pinned build checkout; do not create a second active build source | `work/upstream/references/kernel_xiaomi_mt6785-6.6` |
+| Name | URL / ref | Exact commit | Commit dates | License / SPDX audit | Relevant paths inspected | Local checkout & use | Compatibility / adaptation decision |
+|---|---|---|---|---|---|---|---|
+| rosemary legacy kernel | https://github.com/ramabondanp/kernel_xiaomi_rosemary branch `R` | `73e4193336fa468af3e3952fb933fb2bbd1e5943` | author 2022-05-12T11:18:58+00:00; committer 2022-05-12T11:55:06+00:00 | Top-level `COPYING` is the old kernel GPL v2 notice; source headers carry "GNU General Public License version 2" text (no SPDX in `drivers/misc/mediatek/trusted_mem/entry.c` or `memory-ssmr/memory_ssmr.c`) | `arch/arm64/boot/dts/mediatek/mt6785.dts`, `rosemary.dts`; `drivers/misc/mediatek/trusted_mem/`; `drivers/misc/mediatek/memory-ssmr/`; `drivers/misc/mi-memory/{Kconfig,Makefile,mi_opensource.c}`; `arch/arm64/configs/rosemary_defconfig`; no `drivers/staging/android/mtk_ion/` directory at this commit | `work/upstream/references/kernel_xiaomi_rosemary` | **Comparison only.** GPL-2.0 kernel source; used to confirm stock 4.19 SSMR DTS layout (`alloc-range` singular) and that the old `mi-memory` reference is only a tiny open-source stub, not the ROM `mi_memory.ko` implementation |
+| Realme MT6785 kernel | https://github.com/realme-mt6785-devs/android_kernel_realme_mt6785 branch `lineage-24.0` | `f957aea259276cf05288ffa13dc3167dd5f2183d` | author 2026-11-19T11:48:14+00:00; committer 2026-12-02T20:55:24+05:30 | `COPYING`: GPL-2.0 WITH Linux-syscall-note; inspected files use `SPDX-License-Identifier: GPL-2.0` (e.g. `trusted_mem/proc.c`, `ssmr/memory_ssmr.c`, `scsi/ufs/ufs-mediatek.c`) | `drivers/misc/mediatek/trusted_mem/` (SSMR present; no `ssheap/ssheap_lib.c`); `drivers/staging/android/mtk_ion/`; `drivers/scsi/ufs/ufs-mediatek.c`; `arch/arm64/configs/vendor/RM6785.config`; no `drivers/dma-buf/heaps/` | `work/upstream/references/android_kernel_realme_mt6785` | **Comparison only.** GPL-2.0 MT6785 sibling; hardware/vendor variant differs from rosemary; confirmed stock-like `SECURE_MEM_SUPPORT`/`WFD_SMEM_SUPPORT` config and absence of a 6.6 `ssheap` implementation |
+| MediaTek secure heap example | https://github.com/MotorolaMobilityLLC/kernel-mtk commit ref | `4cbe43fe20dc19b9c5218553468efb3b868567c5` | author/committer 2026-09-18T11:35:38+08:00 | `COPYING`: GPL-2.0 WITH Linux-syscall-note (Android common kernel README); inspected files carry `SPDX-License-Identifier: GPL-2.0` | `drivers/dma-buf/heaps/{mtk_sec_heap.c,mtk_heap_debug.c,cma_heap.c,system_heap.c,page_pool.c}`; `drivers/misc/mediatek/trusted_mem/` (`proc.c`, `entry.c`, `ssheap/ssheap_lib.c`) | `work/upstream/references/kernel_mtk_motorola` (actual path; previously misnamed `kernel-mtk` in this file) | **Comparison only.** Different platform/TEE protocol; used to understand `mtk_sec_heap`/SSHEAP API evolution. Not a drop-in port and not adapted |
+| Current MT6785 Linux 6.6 base | https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6 commit ref | `2e2a4183fe1a63d1fd0f714d0f830cb951de5010` | author/committer 2026-12-27T22:11:39+07:00 | `COPYING`: GPL-2.0 WITH Linux-syscall-note; `LICENSES/` present (`deprecated`, `dual`, `exceptions`, `preferred`) | Symlink to `../kernel-6.6` (82,274 files); `drivers/of/of_reserved_mem.c`, `drivers/dma-buf/heaps/`, `drivers/misc/mediatek/trusted_mem/`, `arch/arm64/boot/dts/mediatek/` | `work/upstream/references/kernel_xiaomi_mt6785-6.6` (symlink `../kernel-6.6`) | Same snapshot as the pinned project build source; kept as a reference view only, not a second active build checkout |
+| Xiaomi MI memory/UFS example | https://github.com/projects-nexus/nexus_kernel_xiaomi_sm8250 commit ref | `d26c193dcd97812a9a565ac40fe5092cc9a18fbf` | author/committer 2023-07-22T07:31:35+00:00 | `COPYING`: GPL-2.0 WITH Linux-syscall-note; inspected files carry GPL-2.0 SPDX and `mv.c`/memory-state file preserve Google GPL notices | `drivers/misc/mi-memory/{mem_interface.c,mi_dram_info.c,mi_memory_sysfs.c,mi_ufs_info.c,mv.c,mv.h}` and Makefile/Kconfig | `work/upstream/references/nexus_kernel_xiaomi_sm8250` | **Comparison only, NOT adapted or copied.** Qualcomm SM8250 code; used only to understand possible diagnostic/interface intent. No fake exports or stubs were created for the five missing symbols |
+| rosemary device tree/config | https://github.com/xiaomi-mt6785-dev/android_device_xiaomi_rosemary branch `lineage-24.0` | `ebc22a8b6b6035477b928db23b1d42542781317f` | author 2022-10-31T18:07:07+01:00; committer 2026-11-21T04:16:44+01:00 | Source headers carry `SPDX-License-Identifier: Apache-2.0`; no top-level `LICENSE` file in this checkout | `BoardConfig.mk` (boot v2, `BOARD_BOOTIMAGE_PARTITION_SIZE := 67108864`, `BOARD_DTBOIMG_PARTITION_SIZE := 8388608`, `BOARD_KERNEL_PAGESIZE := 2048`, `BOARD_KERNEL_SEPARATED_DTBO := true`), `AndroidProducts.mk`, `configs/` (audio, NFC, seccomp, keylayout) | `work/upstream/references/android_device_xiaomi_rosemary` | **Comparison only.** Lineage device configuration is not proof of the owner's HyperOS hardware/firmware contract |
+| rosemary proprietary vendor metadata | https://github.com/xiaomi-mt6785-dev/proprietary_vendor_xiaomi_rosemary branch `lineage-24.0` | `c9ac48f57ae7992c5d9f2ca6cc114557d7c54dac` | author 2026-11-10T22:37:07+01:00; committer 2026-11-26T20:03:41+01:00 | **No license file and no SPDX grant found** in the pinned checkout; proprietary blobs are not redistributable | `Android.bp`, `Android.mk`, `BoardConfigVendor.mk`, `rosemary-vendor.mk` (metadata/manifests only) | `work/upstream/references/proprietary_vendor_xiaomi_rosemary` | **Reference metadata only.** No proprietary blob was copied, committed or redistributed; not used as code source |
 
-**Important:** Commit SHAs identify source snapshots only. Before copying/adapting code, verify the license file and SPDX headers at the pinned commit, record any license obligations, and preserve copyright notices. If license compatibility is unclear, use the repository only for behavioral comparison and reimplement from documented interfaces.
+**Important:** Commit SHAs identify source snapshots only. If any future
+change copies or adapts code from a reference, re-check the license file and
+SPDX headers at that pinned commit, record the obligation, and preserve
+copyright notices. Do not copy from the proprietary vendor repository. If
+license compatibility is unclear, use the repository only for behavioral
+comparison and reimplement from documented interfaces.

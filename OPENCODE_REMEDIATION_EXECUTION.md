@@ -5,7 +5,7 @@
 **Target ROM reported by owner:** HyperOS 4 / Android 17 system with Android 12 MIUI 14 vendor base, build OS4.0.8.0.XBNMIXM  
 **Working branch:** `remediation/6.6-rosemary`  
 **Baseline commit at authoring:** `447e97301e023db496797458c867e82f6e02f170`  
-**Latest verified remediation build:** GitHub Actions run [52278955055](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52278955055), source `ab4aa0e`, build and static validation succeeded; compatibility remains **BLOCKED / NO-GO**.
+**Latest verified remediation build:** GitHub Actions run [52295852587](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52295852587), source `435ea0c`, build and static validation succeeded; compatibility remains **BLOCKED / NO-GO**.
 
 > **Execution directive:** Start work immediately. Do not return a plan-only response. Inspect, clone/pin the references, compare source, implement safe source-level fixes, run tests, update reports, and launch cloud builds when justified. Work in small commits on this branch. Never flash, reboot, write a partition, or claim bootability based on compilation.
 
@@ -74,20 +74,23 @@ For each reference, record: URL, ref, immutable SHA, date, license/SPDX, relevan
 
 ## 2. Current verified state — do not redo completed work
 
-Run `52278955055` succeeded with `build-status.txt=0`, `validation-status.txt=0`, 9 compatibility warnings, eight remediation patches applied, zero `.ko` outputs. It verified the touch pinctrl fix in the compiled DTB:
-- `mt6785.dtb`: 148,677 bytes; 639 nodes; 3,637 properties; 424 symbols
+Run `52295852587` (commit `435ea0c`) succeeded with `build-status.txt=0`, `validation-status.txt=0`, 15 compatibility warnings, nine remediation patches applied, zero `.ko` outputs. It verified the touch pinctrl fix and the 18 stock-overlay fixup labels/nodes in the compiled DTB:
+- `mt6785.dtb`: 152,619 bytes; 655 nodes; 3,756 properties; 443 symbols; SHA-256 `5cd557ffa95033e6e05426c6232b572ba159fc0cecdcae9e82c4f092171878ff`
 - `/soc/i2c@11007000`: all seven stock pinctrl names and six `ts_*` states verified
-- `rosemary.dtbo` and `dtbo.img` unchanged from previous run
-- `Image.gz`: 19,559,108 bytes; SHA-256 `c47e9ddb84e1278fc5726c9b34d6e7018f74be5304ba419206fff2a35dd9426e`
+- all 49 stock overlay fixup labels resolve against the new base (the 18 previously missing labels are supplied by patch 0004)
+- `rosemary.dtbo` and `dtbo.img` unchanged from previous run (`15,985`/`18,432` bytes)
+- `Image.gz`: 19,559,131 bytes; SHA-256 `21fefd2c74802bf5a473ffbb0f7b61a237800af44e985f2b0eb4dfefbc9ab6a3`
+- verifier self-test (`python3 scripts/verify-artifacts.py --self-test <artifacts-dir>`) passes 18 fixtures (baseline + 17 negative/mutation)
 
 Already implemented and cloud-compiled:
-- legacy `/dev/ion` compatibility driver (`CONFIG_MTK_ION_COMPAT=y`); compile/link only, runtime ABI not proven
+- legacy `/dev/ion` compatibility driver (`CONFIG_MTK_ION_COMPAT=y`); compile/link/static validation only, runtime ABI not proven
 - stock-first + 6.6-compatible root DT compatible
 - UDC zlib built-in with `-DZ_PREFIX`, avoiding duplicate `crc32`
 - stock MT6785 touch pinctrl states on i2c0
+- 18 stock-overlay fixup labels/nodes plus `i2c1`/`i2c8` (patch 0004)
 - guarded AnyKernel3 build script; packaging intentionally disabled
 
-Do not rewrite these fixes. Audit current patch files and verifier before extending them.
+Do not rewrite these fixes. Remaining secure page/2D_FR/TUI heaps and stock-overlay compatibles/collisions remain blocked/needs-device-test as documented in the reports. Audit current patch files and verifier before extending them.
 
 ## 3. P0 remediation work — execute in this order
 

@@ -13,7 +13,7 @@ concrete blockers in legacy ION/DMA-heap coverage, DMA-heap DT registration,
 DTB/DTBO structure, vendor modules, and unverified hardware/HAL variants.
 Real-device testing and a verified restore path are prerequisites for any GO.
 
-### Remediation progress (branch `remediation/6.6-rosemary`, 2026-12-28)
+### Remediation progress (branch `remediation/6.6-rosemary`, 2026-12-29)
 
 Source-level fixes are now applied through reviewed project patches in the
 cloud runner (not by editing upstream checkouts):
@@ -47,6 +47,19 @@ cloud runner (not by editing upstream checkouts):
   `i2c0` `pinctrl-names` and all six `ts_*` state nodes/pinmux values from the
   stock overlay; runtime touch probe/pin-mux parity remains
   **NEEDS_DEVICE_TEST**.
+- `435ea0c`: add the 18 stock-overlay fixup labels/nodes and
+  `i2c1`/`i2c8`/`i2c1_pins` to `mt6785.dtsi`
+  (`device-modules-0004-mt6785-stock-overlay-fixup-nodes.patch`, SHA-256
+  `bfb8d7d085aedb8f444084a92eca3c22042b36d935d64600022dd26fb94da1e0`), and
+  rebuild in run `52295852587` (9-patch set, `build-status.txt=0`,
+  `validation-status.txt=0`, 15 warnings). Built `mt6785.dtb` is 152,619 B
+  (655 nodes, 3,756 properties, 443 symbols); all 49 stock overlay fixup
+  labels now resolve against the new base. Runtime overlay application and
+  the remaining stock-overlay collisions remain unresolved
+  (**NEEDS_DEVICE_TEST**). The four mandatory remediation reports are now
+  `reports/UPSTREAM_REQUIREMENTS_MATRIX.md`,
+  `reports/SECURE_MEMORY_REMEDIATION.md`, `reports/DTB_DTBO_PARITY.md` and
+  `reports/VENDOR_ABI_REMEDIATION.md`.
 
 The verdict remains **BLOCKED / NO-GO**; none of these changes has been
 device-tested, and the remaining P0 gaps below are unresolved.
@@ -103,12 +116,13 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
 - `dtbo.img` is a DT table v0 with one 50,448-byte overlay at offset 64,
   identical to the overlay appended in the boot kernel; the file is 8 MiB
   padded (`8,388,608` bytes).
-- With the latest `Image.gz` from run `52278955055` (19,559,108 B) and the
-  existing stock ramdisk/DT-table reference: kernel offset 2,048; ramdisk
-  offset 19,562,496; DT table offset 59,252,736; aligned end 59,422,720;
-  **headroom 7,686,144 B (7.330 MiB)** under 64 MiB. The new `Image.gz`
-  exceeds the stock kernel section (16,670,459 B) by 2,888,649 B, so a boot
-  v2 repack and its DT-table layout are not verified.
+- With the latest `Image.gz` from run `52295852587` (19,559,131 B,
+  SHA-256 `21fefd2c74802bf5a473ffbb0f7b61a237800af44e985f2b0eb4dfefbc9ab6a3`)
+  and the existing stock ramdisk/DT-table reference: kernel offset 2,048;
+  ramdisk offset 19,562,496; DT table offset 59,252,736; aligned end
+  59,422,720; **headroom 7,686,144 B (7.330 MiB)** under 64 MiB. The new
+  `Image.gz` exceeds the stock kernel section (16,670,459 B) by 2,888,672 B,
+  so a boot v2 repack and its DT-table layout are not verified.
 - Linux 6.6 upstream `build.sh` produces `Image.gz`, `mt6785.dtb`, and a
   freshly packed `dtbo.img` from `mt6785.dts` + `rosemary.dtso`. The device
   `BoardConfig.mk` expects boot header v2, pagesize 2048, base
@@ -134,21 +148,24 @@ Stock boot v2 reference (`page_size=2048`, `kernel_offset=2048`):
 - Stock base FDT: 168,385 B, 865 nodes, 3,932 properties, 313
   `__symbols__` entries; root `model = "MT6785"`,
   `compatible = "mediatek,MT6785"` (uppercase), 588 root children.
-- 6.6 `mt6785.dtb` (run `52278955055` after `device-modules-0003` touch
-  pinctrl patch): 148,677 B, 639 nodes, 3,637 properties, 424 `__symbols__`
-  entries; root `model = "MediaTek MT6785"`,
+- 6.6 `mt6785.dtb` (run `52295852587` after `device-modules-0004` stock
+  overlay fixup nodes): 152,619 B, 655 nodes, 3,756 properties, 443
+  `__symbols__` entries; root `model = "MediaTek MT6785"`,
   `compatible = "mediatek,MT6785", "mediatek,mt6785"` (both strings, stock
-  first), 95 root children. (Prior runs `52271593685`/`52265116429` without
-  touch pinctrl were 147,550 B, 627 nodes, 3,607 properties, 418 symbols.)
-  The root-compatible string mismatch is resolved at source/static level;
-  bootloader acceptance is still unverified.
-- Source sizes after `ab4aa0e`: `mt6785.dts` 209 B + `mt6785.dtsi`
-  149,696 B (up from 148,572 B with touch pinctrl states); `rosemary.dtso` 14,461 B.
-  Compilation of these files is not proof that
-  regulators, power domains, IOMMU, storage, display, camera, modem, charging
-  or touch bind correctly at runtime.
-- Compatible sets: stock base has 612 strings, new base 265; 140 are common,
-  472 stock-only and 125 new-only.
+  first), 107 root children; SHA-256
+  `5cd557ffa95033e6e05426c6232b572ba159fc0cecdcae9e82c4f092171878ff`.
+  (Earlier runs `52278955055`/`52271593685`/`52265116429` were 148,677 B,
+  147,550 B and 147,550 B respectively.) The root-compatible string mismatch
+  is resolved at source/static level; bootloader acceptance is still
+  unverified.
+- Source files after patches 0002/0003/0004: `mt6785.dts` carries the dual
+  root compatible; `mt6785.dtsi` adds the six touch pinctrl states and the 12
+  root/3 bus nodes plus 4 label aliases needed by the stock overlay
+  (`device-modules-0004`); `rosemary.dtso` remains 14,461 B. Compilation of
+  these files is not proof that regulators, power domains, IOMMU, storage,
+  display, camera, modem, charging or touch bind correctly at runtime.
+- Compatible sets: stock base has 612 strings, new base 275; 148 are common,
+  464 stock-only and 127 new-only.
 
 #### Overlay FDT differences (stock vs 6.6)
 
@@ -162,19 +179,24 @@ was imprecise):
 - 6.6 `rosemary.dtbo`: 15,985 B, 70 nodes, 255 properties, 25 symbols;
   **14 `fragment@` nodes / 14 `__overlay__` nodes** (11 root-level + 3
   nested), 11 `__fixups__` labels and 12 fixup entries. All 11 root fragments
-  resolve against the new base's 418 symbols (10 via label targets plus one
+  resolve against the new base's 443 symbols (10 via label targets plus one
   `target-path = "/"`), and all 12 fixup entries resolve.
-- **18 stock overlay fixup labels are absent from the new base:**
+- **Stock overlay fixup labels resolved by patch 0004 (`435ea0c`):** the 18
+  labels that were missing from the pre-patch base are now supplied:
   `dsi_te`, `gpio_usage_mapping`, `i2c1`, `i2c8`, `irq_nfc`, `irtx_pwm`,
   `main_pmic`, `msdc1_ins`, `mt6360_pmu`, `mt_pmic_vfp_ldo_reg`,
   `mt_pmic_vtp_ldo_reg`, `pmic_clock_buffer_ctrl`, `smart_pa`,
   `subpmic_pmu_eint`, `tcpc_pd`, `thermal_message`, `touch`, `xiaomi_touch`.
-- Stock overlay has 40 distinct `compatible` strings; the new overlay has
-  10. **32 stock overlay compatibles have no counterpart in the new overlay:**
-  19 of those appear elsewhere in the new base (for example camera sensor/CCU
-  nodes, `fpc,fpc_spi`, `goodix,gt9885`, `awinic,aw87xxx_pa`, `ir,ir_spi`,
-  `xiaomi,wl2866d`), while **13 are absent from both the new overlay and the
-  new base**: `focaltech,fts`, `mediatek,CAMERA_MAIN_AF`,
+  Run `52295852587` validation confirms all 18 resolve and all 49 stock
+  overlay fixup labels exist in the new base `__symbols__`; see
+  `reports/DTB_DTBO_PARITY.md` for the nodes added and remaining stock-overlay
+  collisions.
+- Stock overlay has 42 distinct `compatible` strings; the new overlay has
+  10 (9 common). **33 stock overlay compatibles have no counterpart in the
+  new overlay:** 20 appear elsewhere in the new base (for example camera
+  sensor/CCU nodes, `fpc,fpc_spi`, `goodix,gt9885`, `awinic,aw87xxx_pa`,
+  `ir,ir_spi`, `xiaomi,wl2866d`), while **13 are absent from both the new
+  overlay and the new base**: `focaltech,fts`, `mediatek,CAMERA_MAIN_AF`,
   `mediatek,adc_channel`, `mediatek,ccu_sensor_i2c_7_hw`,
   `mediatek,i2c_lcd_bias`, `mediatek,mtk-usb`, `mediatek,nfc`,
   `mediatek,subpmic`, `mediatek,subpmic_ldo`, `mediatek,subpmic_pmic`,
@@ -333,8 +355,9 @@ This is the largest newly confirmed incompatibility.
   legacy heap 17 (`mtk_2d_fr_region`) is unbacked and fails `-ENODEV`;
   page-heaps have no `ssheap` backing (see below); `CONFIG_MTK_CAM_SECURITY_SUPPORT`
   is unset/undefined and `SSMR_FEAT_2D_FR` is hardcoded off; TUI driver is
-  disabled. Cloud compile success (run `52265116429`) proves compilation/link
-  only; userspace ABI compatibility remains **NEEDS_DEVICE_TEST**.
+  disabled. Cloud compile/link/validation success (latest run `52295852587`,
+  first compiled in `52265116429`) proves compilation/static validation only;
+  userspace ABI compatibility remains **NEEDS_DEVICE_TEST**.
 
 #### Vendor/system userspace dependency on `/dev/ion`
 
@@ -455,16 +478,19 @@ This is the largest newly confirmed incompatibility.
   the six state nodes under `pio` with stock pinmux/GPIO settings (GPIO1
   `0x100`, GPIO2 `0x200`, GPIO51/52 `0x3301`/`0x3401`; stock `bias-pill-up`
   typo corrected to `bias-pull-up`) and sets `pinctrl-names`/`pinctrl-1..6`
-  on `i2c0` while retaining `pinctrl-0 = <&i2c0_pins>`. Run `52278955055`
-  built `mt6785.dtb` (148,677 B) confirms all seven names, resolved state
+  on `i2c0` while retaining `pinctrl-0 = <&i2c0_pins>`. Run `52295852587`
+  built `mt6785.dtb` (152,619 B) confirms all seven names, resolved state
   phandles, pinmux values and flags; GT9886
   `goodix_ts_pinctrl_init()` looks up those states on the i2c adapter
   parent, and FT3418 uses `reset-gpios`/IRQ directly. New overlay has
   `xiaomi-touch` node; `xiaomi_touch.c` registers misc device
   `xiaomi-touch`, and vendor touchfeature rc expects `/dev/xiaomi-touch`
-  plus `/sys/class/touch/tp_dev/fod_status`. Run `52278955055` `System.map`
+  plus `/sys/class/touch/tp_dev/fod_status`. Latest `System.map` (`52295852587`)
   contains `ft3418_probe`, `goodix_i2c_probe`, `goodix_ts_probe` and
-  `xiaomi_touch_probe`. Actual controller variant, pin-mux/probe behavior
+  `xiaomi_touch_probe`. Patch `435ea0c` adds base `touch`/`xiaomi_touch`
+  fixup labels so stock overlay fragments resolve, but stock overlay still
+  creates a duplicate `i2c0/touch@0` FTS client at `0x38` and overwrites the
+  GT9886 compatible/pinctrl; actual controller variant, pin-mux/probe behavior
   and reset/IRQ/feature sysfs parity are `NEEDS_DEVICE_TEST`.
 - **Fingerprint:** new base has `spi0@1100a000/fpc_tee@0` compatible
   `fpc,fpc_spi`, `fpsensor_fp_eint` compatible `mediatek,fpsensor_fp_eint`
@@ -473,8 +499,9 @@ This is the largest newly confirmed incompatibility.
   `fpsensor_fpc_rst_low`/`fpsensor_fpc_rst_high` pinctrl states; built config
   has `CONFIG_FPC_FINGERPRINT=y`, `CONFIG_GOODIX_FINGERPRINT=y`,
   `CONFIG_MTK_FINGERPRINT_SUPPORT=y`, `CONFIG_MTK_FINGERPRINT_SELECT="NA"`,
-  `CONFIG_DEVICE_MODULES_SPI_MT65XX=y`. Run `52278955055` (and `52271593685`)
-  artifacts confirm built `System.map` symbols `fpc_sensor_init`,
+  `CONFIG_DEVICE_MODULES_SPI_MT65XX=y`. Run `52295852587` (and earlier
+  `52278955055`/`52271593685`) artifacts confirm built `System.map` symbols
+  `fpc_sensor_init`,
   `mtk6765_probe`, `gf_init`,
   `gf_probe`, `spi_fingerprint`, `fpc1022_fp_exist` and `goodix_fp_exist`;
   initcall order is FPC (`fpc_sensor_init`) then Goodix (`gf_init`), and the
@@ -587,8 +614,9 @@ This is the largest newly confirmed incompatibility.
 1. Keep compilation cloud-only and keep the build as compile/static validation
    only; do not create a package, Release, or device action from this state.
 2. Finish ION/DMA-heap verification in separate reviewed steps: compile-check
-   the new compat layer (done in run `52265116429`; re-linked with UDC in run
-   `52271593685`), validate every explicit error path, and resolve or keep blocked the
+   the new compat layer (done in run `52265116429`; re-linked with UDC/DT
+   fixes in runs `52271593685`, `52278955055` and `52295852587`), validate
+   every explicit error path, and resolve or keep blocked the
    secure/page heaps (`mtk_2d_fr_region`, page-uncached heaps, `ssheap` DT
    backing, SSMR 2D_FR/TUI) before claiming coverage. Validate DT
    reserved-memory/SSMR mappings before adding any heap nodes; runtime
@@ -596,8 +624,10 @@ This is the largest newly confirmed incompatibility.
 3. Continue applying DTS/config changes through reviewed project scripts
    (never edit upstream checkouts directly), rebuild in GitHub Actions, and
    re-run the extended static verifier. Treat overlay/compatible deltas as
-   unresolved until each critical subsystem has a match; do not blindly add
-   `ssheap` nodes or vendor UFS feature symbols.
+   unresolved until each critical subsystem has a match; the 18 stock-overlay
+   fixup labels are now supplied (`435ea0c`), but 33 overlay compatibles and
+   stock-overlay touch/pinctrl/Goodix/IRTX/CLKBUF/NFC collisions remain. Do not
+   blindly add `ssheap` nodes or vendor UFS feature symbols.
 4. Validate boot v2 repacking against the supplied TWRP/4.19.325 baseline and
    stock DT table/DTBO layout. The patched `build.sh` now strips dtbo/dlkm
    writes and fails closed, but packaging stays disabled until a reviewed
@@ -609,9 +639,12 @@ This is the largest newly confirmed incompatibility.
    stub, no static consumer), `gf_spi` (built-in coverage statically verified,
    runtime unverified), UFS feature, hardware variant and init/device-node
    expectations; require owner confirmation of actual hardware variants.
-   The touch pinctrl states are now restored in DT (`ab4aa0e`, verified in run
-   `52278955055` DTB), but runtime touch probe/pin-mux behavior still requires
-   device testing.
+   The touch pinctrl states are now restored in DT (`ab4aa0e`, re-verified in
+   run `52295852587` DTB), but runtime touch probe/pin-mux behavior still
+   requires device testing. Full upstream/remediation traceability is in
+   `reports/UPSTREAM_REQUIREMENTS_MATRIX.md`,
+   `reports/SECURE_MEMORY_REMEDIATION.md`, `reports/DTB_DTBO_PARITY.md` and
+   `reports/VENDOR_ABI_REMEDIATION.md`.
 6. Only after static compatibility and boot-layout validation, ask the owner
    for explicit approval for a device-side test with a verified restore path.
    Never claim “ready to flash” from compilation alone.
