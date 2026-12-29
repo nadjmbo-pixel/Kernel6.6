@@ -15,12 +15,17 @@ import sys
 from pathlib import Path
 
 DT_TABLE_MAGIC = 0xD7B7AB1E
-STOCK_DTBO_REFERENCE = {
-    "total_size": 50512,
-    "entry_size": 50448,
-    "entry_offset": 64,
+STOCK_DTBO_LAYOUT = {
+    "header_size": 32,
+    "entry_size": 32,
+    "entries_offset": 32,
+    "first_dt_offset": 64,
     "page_size": 2048,
     "version": 0,
+}
+STOCK_DTBO_REFERENCE = {
+    "total_size": 50512,
+    "dt_size": 50448,
 }
 STOCK_BASE_COMPATIBLE = "mediatek,MT6785"
 STOCK_OVERLAY_TARGET_LABELS = {
@@ -468,14 +473,16 @@ def self_test(artifacts_dir: Path) -> int:
             "COMPAT-WARN: stock DTBO overwrites goodix-gtx8@5d compatible",
             "COMPAT-WARN: stock DTBO overwrites i2c0 pinctrl states",
             "COMPAT-WARN: DMA heap names referenced by stock vendor gralloc",
-            "COMPAT-WARN: dtbo.img total_size=",
+            "dtbo.img compact stock layout verified",
+            "padded_file_size=8388608",
             "COMPAT-WARN: new Image.gz",
             "mtk_svp_page-uncached is registered from DT",
             "all 18 stock DTBO fixup labels resolve",
         ),
+        must_not_contain=("COMPAT-WARN: dtbo.img",),
     )
-    if "Compatibility warnings: 15" not in positive:
-        fail("self-test baseline warning count changed from the audited run-12 value (15)")
+    if "Compatibility warnings: 12" not in positive:
+        fail("self-test baseline warning count changed from the expected 12")
 
     run_case(
         "nonzero-build-status-skips-validation",
@@ -637,6 +644,38 @@ def self_test(artifacts_dir: Path) -> int:
         expect_rc=1,
         must_contain=("dtbo.img does not contain rosemary.dtbo",),
     )
+    good_dtbo_img = original[dtbo_img_rel]
+    if len(good_dtbo_img) != STOCK_BOOT_REFERENCE["dtbo_partition_size"]:
+        fail(
+            "self-test setup: baseline dtbo.img is not padded to stock DTBO "
+            f"partition size {STOCK_BOOT_REFERENCE['dtbo_partition_size']}"
+        )
+    misaligned_dtbo = bytearray(good_dtbo_img)
+    struct.pack_into(">I", misaligned_dtbo, 32 + 4, 2048)
+    run_case(
+        "dtbo-img-compact-entry-offset-violation",
+        mutations={dtbo_img_rel: bytes(misaligned_dtbo)},
+        expect_rc=1,
+        must_contain=(
+            "dtbo.img entry 0 offset=2048 differs from stock compact expected offset=64",
+        ),
+    )
+    run_case(
+        "dtbo-img-not-padded-to-partition-size",
+        mutations={dtbo_img_rel: good_dtbo_img[:16384]},
+        expect_rc=1,
+        must_contain=(
+            "dtbo.img file size 16384 != stock DTBO partition size 8388608",
+        ),
+    )
+    nonzero_padding = bytearray(good_dtbo_img)
+    nonzero_padding[-1] = 1
+    run_case(
+        "dtbo-img-nonzero-padding",
+        mutations={dtbo_img_rel: bytes(nonzero_padding)},
+        expect_rc=1,
+        must_contain=("dtbo.img padding after table total_size is not all zero",),
+    )
 
     # Boot-fit overflow: append incompressible data so Image.gz exceeds the
     # 64 MiB boot partition arithmetic (current headroom is ~7.3 MiB).
@@ -655,7 +694,7 @@ def self_test(artifacts_dir: Path) -> int:
         must_contain=("does not fit 64 MiB boot partition",),
     )
 
-    print("SELFTEST PASSED (18 fixtures; baseline + 17 negative/mutation checks)")
+    print("SELFTEST PASSED (21 fixtures; baseline + 20 negative/mutation checks)")
     return 0
 
 
@@ -856,6 +895,26 @@ def main() -> int:
                 fail(f"patched kernel build.sh lacks safety marker: {needle!r}")
         if 'cp "$OUT/dtbo.img" "$stage/dtbo.img"' in build_text:
             fail("patched kernel build.sh still copies dtbo.img into AnyKernel3")
+        if build_text.count("--layout=compact --pad_to=8388608") < 2:
+            fail(
+                "patched kernel build.sh does not invoke mkdtboimg.py with "
+                "--layout=compact --pad_to=8388608 in both DTBO pack paths"
+            )
+        if '--page_size=2048 --id=0 "$dtbo"' in build_text:
+            fail(
+                "patched kernel build.sh still packs dtbo.img with the old "
+                "page-aligned, unpadded mkdtboimg.py invocation"
+            )
+        mkdtboimg = Path.cwd() / "work/upstream/kernel-6.6/scripts/mkdtboimg.py"
+        mkdtboimg_text = mkdtboimg.read_text(encoding="utf-8", errors="replace")
+        for needle in (
+            'choices=("page", "compact")',
+            '"--pad_to"',
+            'blob_alignment = 1 if args.layout == "compact" else args.page_size',
+            "image += b\"\\x00\" * (args.pad_to - len(image))",
+        ):
+            if needle not in mkdtboimg_text:
+                fail(f"patched mkdtboimg.py lacks expected DTBO layout element: {needle!r}")
         udc_kbuild = (
             Path.cwd() / "work/upstream/mediatek-modules/udc/Kbuild"
         )
@@ -874,7 +933,8 @@ def main() -> int:
         print(
             "OK   patched ION compat source, Kconfig, Makefile, defconfig, "
             "mt6785.dts root compatible, mt6785.dtsi touch pinctrl states and "
-            "18 stock DTBO fixup labels, safe AnyKernel3 packaging and built-in "
+            "18 stock DTBO fixup labels, stock-layout padded DTBO packer, safe "
+            "AnyKernel3 packaging and built-in "
             f"MTK UDC zlib rules verified ({ion_driver.stat().st_size} bytes)"
         )
     else:
@@ -1176,8 +1236,11 @@ def main() -> int:
         )
     if "# CONFIG_TOUCHSCREEN_FOCALTECH_TOUCH is not set" in config_lines:
         warn(
-            "CONFIG_TOUCHSCREEN_FOCALTECH_TOUCH is unset; stock DTBO touch@0 and root "
-            "/touch legacy tpd nodes have no matching 6.6 touch driver for the fts path"
+            "CONFIG_TOUCHSCREEN_FOCALTECH_TOUCH is unset; stock 4.19 defconfig also "
+            "did not enable it (it enabled CONFIG_TOUCHSCREEN_FTS for ft3418_i2c) and "
+            "the 6.6 focaltech_touch driver matches root /touch (mediatek,touch/"
+            "goodix,touch), not stock DTBO touch@0 focaltech,fts; legacy tpd driver "
+            "intentionally not enabled, NEEDS_DEVICE_TEST"
         )
     goodix = find_child(touch_i2c0, "goodix-gtx8@5d")
     if goodix is not None and "goodix,gt9886" in prop_strings(goodix.props.get("compatible", b"")):
@@ -1287,19 +1350,39 @@ def main() -> int:
         f"entry_size={entry_size} count={count} entries_offset={entries_offset} "
         f"page_size={page_size} version={table_version}"
     )
-    if header_size != 32 or entry_size != 32 or count < 1:
+    layout = STOCK_DTBO_LAYOUT
+    if header_size != layout["header_size"] or entry_size != layout["entry_size"] or count < 1:
         fail("dtbo.img: unexpected header/entry layout")
+    if entries_offset != layout["entries_offset"]:
+        fail(
+            f"dtbo.img entries_offset={entries_offset} differs from stock compact "
+            f"layout {layout['entries_offset']}"
+        )
+    if page_size != layout["page_size"]:
+        fail(f"dtbo.img page_size={page_size} differs from stock {layout['page_size']}")
+    if table_version != layout["version"]:
+        fail(f"dtbo.img version={table_version} differs from stock {layout['version']}")
     if total_size > len(dtbo_img):
         fail("dtbo.img: table total_size exceeds file size")
+    if total_size < entries_offset + count * entry_size:
+        fail("dtbo.img: table total_size smaller than header and entries")
     matches_dtbo = False
-    first_dt_size = first_dt_offset = None
+    expected_offset = entries_offset + count * entry_size
+    if count == 1 and expected_offset != layout["first_dt_offset"]:
+        fail(
+            f"dtbo.img expected first blob offset {expected_offset} != stock "
+            f"compact {layout['first_dt_offset']}"
+        )
     for i in range(count):
         off = entries_offset + i * entry_size
         if off + entry_size > len(dtbo_img):
             fail("dtbo.img: entry outside file")
         dt_size, dt_offset, entry_id, rev, *_ = struct.unpack_from(">8I", dtbo_img, off)
-        if first_dt_size is None:
-            first_dt_size, first_dt_offset = dt_size, dt_offset
+        if dt_offset != expected_offset:
+            fail(
+                f"dtbo.img entry {i} offset={dt_offset} differs from stock compact "
+                f"expected offset={expected_offset}"
+            )
         if dt_offset + dt_size > total_size:
             fail("dtbo.img: DT blob outside table total_size")
         blob = dtbo_img[dt_offset:dt_offset + dt_size]
@@ -1307,24 +1390,28 @@ def main() -> int:
         print(f"dtbo.img entry {i}: size={dt_size} offset={dt_offset} id={entry_id} rev={rev} sha256={sha256(blob)}")
         if blob == dtbo:
             matches_dtbo = True
+        expected_offset += dt_size
+    if expected_offset != total_size:
+        fail(
+            f"dtbo.img total_size={total_size} differs from compact blob end="
+            f"{expected_offset}"
+        )
     if not matches_dtbo:
         fail("dtbo.img does not contain rosemary.dtbo")
-    for key, ref in STOCK_DTBO_REFERENCE.items():
-        actual = {
-            "total_size": total_size,
-            "entry_size": first_dt_size,
-            "entry_offset": first_dt_offset,
-            "page_size": page_size,
-            "version": table_version,
-        }[key]
-        if actual != ref:
-            warn(f"dtbo.img {key}={actual} differs from stock reference {ref}")
-    print(f"dtbo.img file size={len(dtbo_img)}; stock reference header total_size={STOCK_DTBO_REFERENCE['total_size']}")
-    if len(dtbo_img) < STOCK_BOOT_REFERENCE["dtbo_partition_size"]:
-        print(
-            f"NOTE dtbo.img is not padded to stock DTBO partition size "
-            f"{STOCK_BOOT_REFERENCE['dtbo_partition_size']} bytes"
+    partition_size = STOCK_BOOT_REFERENCE["dtbo_partition_size"]
+    if len(dtbo_img) != partition_size:
+        fail(
+            f"dtbo.img file size {len(dtbo_img)} != stock DTBO partition size "
+            f"{partition_size} (must be zero-padded to partition size)"
         )
+    if any(dtbo_img[total_size:]):
+        fail("dtbo.img padding after table total_size is not all zero")
+    print(
+        f"OK   dtbo.img compact stock layout verified: entries_offset={entries_offset} "
+        f"first_dt_offset={entries_offset + entry_size} logical_total_size={total_size} "
+        f"padded_file_size={len(dtbo_img)} (stock ref logical total_size="
+        f"{STOCK_DTBO_REFERENCE['total_size']} dt_size={STOCK_DTBO_REFERENCE['dt_size']})"
+    )
 
     ref = STOCK_BOOT_REFERENCE
     page = ref["page_size"]

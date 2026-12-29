@@ -83,6 +83,18 @@ if grep -q 'cp "$OUT/dtbo.img" "$stage/dtbo.img"' "${KERN}/build.sh"; then
   echo "ERROR: kernel build.sh still stages dtbo.img into AnyKernel3" >&2
   exit 1
 fi
+if [[ "$(grep -c -- '--layout=compact --pad_to=8388608' "${KERN}/build.sh")" -lt 2 ]]; then
+  echo "ERROR: kernel build.sh DTBO pack calls do not use compact stock layout + 8 MiB padding" >&2
+  exit 1
+fi
+if grep -q -- '--page_size=2048 --id=0 "$dtbo"' "${KERN}/build.sh"; then
+  echo "ERROR: kernel build.sh still has old page-aligned unpadded DTBO pack call" >&2
+  exit 1
+fi
+grep -q 'choices=("page", "compact")' "${KERN}/scripts/mkdtboimg.py"
+grep -q -- '"--pad_to"' "${KERN}/scripts/mkdtboimg.py"
+grep -q 'blob_alignment = 1 if args.layout == "compact" else args.page_size' \
+  "${KERN}/scripts/mkdtboimg.py"
 grep -q '^obj-y += udc_lib.o$' "${MTK}/udc/Kbuild"
 grep -q '^obj-m += udc_lib.o$' "${MTK}/udc/Kbuild"
 grep -q '^[[:space:]]*-DZ_PREFIX$' "${MTK}/udc/Kbuild"
@@ -96,7 +108,8 @@ printf '    %s\n' \
   "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dts (MT6785 + mt6785 compatible)" \
   "device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi (stock touch pinctrl states on i2c0 + 18 stock DTBO fixup labels)" \
   "kernel-6.6/arch/arm64/configs/rosemary_66_defconfig" \
-  "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected)" \
+  "kernel-6.6/build.sh (AnyKernel3 dtbo/dlkm staging+flash disabled; example template rejected; DTBO compact stock layout + 8 MiB pad)" \
+  "kernel-6.6/scripts/mkdtboimg.py (compact entries/blobs layout and --pad_to support)" \
   "mediatek-modules/udc/Kbuild (udc_lib built-in with ECCCI; Z_PREFIX; external module path preserved)" \
   "kernel-6.6/Makefile (mediatek_modules/udc built-in when CONFIG_MTK_ECCCI_DRIVER=y)"
 
