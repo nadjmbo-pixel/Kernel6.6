@@ -1,9 +1,9 @@
 # Vendor ABI remediation — modules, init consumers, UFS and `mi_memory`
 
 **Branch:** `remediation/6.6-rosemary`  
-**Latest cloud-verified source:** `435ea0c` (project commit `435ea0cbf6caebafeae54bfb5061bfbd7f86274f`), GitHub Actions run [52295852587](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52295852587)  
+**Latest cloud-verified source:** `ceee944` (project commit `ceee944c648e579be68a46fd313ce757e3a4e845`), GitHub Actions run [https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52498979003](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52498979003); verifier-only follow-up `4cc1c41` is locally self-tested 25/25 against run 16 artifacts  
 **Evidence:** extracted owner ROM (`vendor/lib/modules`, vendor init/ueventd/SELinux files), `work/rom/pixeldrain/vendor_modules_inventory.json`, pinned 6.6 build source and device modules, and the seven pinned read-only references in `work/manifest.lock.md`.  
-**Source links:** [UDC patches](https://github.com/nadjmbo-pixel/Kernel6.6/tree/435ea0c/scripts/patches), [vendor module report](https://github.com/nadjmbo-pixel/Kernel6.6/blob/435ea0c/reports/MODULE_ABI_REPORT.md), [6.6 UFS/device modules](https://github.com/nadjmbo-pixel/Kernel6.6/tree/435ea0c/work/upstream/device-modules/drivers), [rosemary 4.19 `mi-memory`](https://github.com/ramabondanp/kernel_xiaomi_rosemary/tree/73e4193336fa468af3e3952fb933fb2bbd1e5943/drivers/misc/mi-memory), [Realme UFS `f957aea`](https://github.com/realme-mt6785-devs/android_kernel_realme_mt6785/blob/f957aea259276cf05288ffa13dc3167dd5f2183d/drivers/scsi/ufs/ufs-mediatek.c), [Nexus SM8250 `mi-memory`](https://github.com/projects-nexus/nexus_kernel_xiaomi_sm8250/tree/d26c193dcd97812a9a565ac40fe5092cc9a18fbf/drivers/misc/mi-memory), [6.6 base `2e2a418`](https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6/tree/2e2a4183fe1a63d1fd0f714d0f830cb951de5010).  
+**Source links:** [remediation patches](https://github.com/nadjmbo-pixel/Kernel6.6/tree/4cc1c41/scripts/patches), [vendor module report](https://github.com/nadjmbo-pixel/Kernel6.6/blob/4cc1c41/reports/MODULE_ABI_REPORT.md), [6.6 UFS/device modules](https://github.com/nadjmbo-pixel/Kernel6.6/tree/4cc1c41/work/upstream/device-modules/drivers), [rosemary 4.19 `mi-memory`](https://github.com/ramabondanp/kernel_xiaomi_rosemary/tree/73e4193336fa468af3e3952fb933fb2bbd1e5943/drivers/misc/mi-memory), [Realme UFS `f957aea`](https://github.com/realme-mt6785-devs/android_kernel_realme_mt6785/blob/f957aea259276cf05288ffa13dc3167dd5f2183d/drivers/scsi/ufs/ufs-mediatek.c), [Nexus SM8250 `mi-memory`](https://github.com/projects-nexus/nexus_kernel_xiaomi_sm8250/tree/d26c193dcd97812a9a565ac40fe5092cc9a18fbf/drivers/misc/mi-memory), [6.6 base `2e2a418`](https://github.com/Firmank123/kernel_xiaomi_mt6785-6.6/tree/2e2a4183fe1a63d1fd0f714d0f830cb951de5010).  
 **Verdict:** direct vendor-module load into Linux 6.6 is impossible; real in-tree/built-in replacement paths are cloud-compiled for UDC and several subsystems, but `mi_memory`, UFS vendor features and all runtime userspace/init/HAL behavior remain unresolved. Overall decision remains **BLOCKED / NO-GO**.
 
 Status labels: `SOURCE_FIXED`, `CLOUD_COMPILED`, `STATICALLY_VALIDATED`, `RUNTIME_DEVICE_TEST_REQUIRED`, `BLOCKED_BY_MISSING_FIRMWARE_OR_EVIDENCE`.
@@ -81,14 +81,14 @@ degrade or break userspace HALs rather than abort init itself.
 - `rosemary_66_defconfig` has **zero** `=m` options (`CONFIG_MODULES=y`,
   `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG=y`, `CONFIG_MODULE_SIG_PROTECT=y`,
   `CONFIG_LTO_CLANG_THIN=y`, `CONFIG_CFI_CLANG=y`,
-  `CONFIG_SHADOW_CALL_STACK=y`); run `52295852587` produced **0 `.ko` files**.
+  `CONFIG_SHADOW_CALL_STACK=y`); run 16 produced **0 `.ko` files**.
 - 4.19.191 vendor modules cannot be force-loaded into 6.6 (vermagic and
   MODVERSIONS CRC mismatch; no module loading was attempted and none will be).
 - Root `Makefile`: `drivers-y += kernel_device_modules-6.6/` when
   `CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y`; when `CONFIG_WLAN_DRV_BUILD_IN=y`
   adds exactly `connectivity/common`, `wlan/adaptor`, `wlan/core/gen4m`,
   `bt/mt66xx/wmt`, `gps/gps_stp`, `fmradio` from `mediatek_modules`.
-- Built-in config in run `52295852587`: `WLAN_DRV_BUILD_IN=y`, `MTK_COMBO=y`,
+- Built-in config in run 16: `WLAN_DRV_BUILD_IN=y`, `MTK_COMBO=y`,
   `MTK_COMBO_CHIP_CONSYS_6785=y`, `MTK_COMBO_WIFI/BT/GPS=y`,
   `MTK_GPS_SUPPORT=y`, `MTK_FMRADIO=y`, `MTK_FPSGO_V3=y`,
   `MTK_ECCI_DRIVER=y`, `MTK_ECCI_C2K=y`, `FPC_FINGERPRINT=y`,
@@ -107,7 +107,7 @@ live in `mediatek_modules/udc` (`adler32.c`, `crc32.c`, `zutil.c`, `deflate.c`,
 `trees.c`, `udc_lib_main.c`). Original 6.6 integration built no objects from
 `mediatek_modules/udc` and the 4.19 `udc_lib.ko` cannot load.
 
-Reviewed patches (all applied in run `52295852587`):
+Reviewed patches (all applied in run 16):
 
 | Patch | SHA-256 | Change |
 |---|---|---|
@@ -117,7 +117,7 @@ Reviewed patches (all applied in run `52295852587`):
 
 Cloud history: run `52268187431` compiled all six UDC zlib objects cleanly but
 failed final link on duplicate `crc32`; `-DZ_PREFIX` fixed it. Run
-`52295852587` compile/link/validation passed, `Image` contains the MTK UDC
+run 16 compile/link/validation passed, `Image` contains the MTK UDC
 zlib built-in marker, and no fake stub was added. Runtime modem/UDC parity
 (callback registration, compression/checksum commands, init order) remains
 `RUNTIME_DEVICE_TEST_REQUIRED`.
@@ -210,7 +210,7 @@ remains `RUNTIME_DEVICE_TEST_REQUIRED`.
 
 | Interface / module group | Decision | Current evidence level |
 |---|---|---|
-| All 11 4.19 `.ko` files | Never force-load; built-in replacements or explicit gaps | Static ELF/config analysis; 0 `.ko` built in run `52295852587` |
+| All 11 4.19 `.ko` files | Never force-load; built-in replacements or explicit gaps | Static ELF/config analysis; 0 `.ko` built in run 16 |
 | UDC (`udc_lib.ko` → real zlib) | Real in-tree built-in with `-DZ_PREFIX`; no stub | `SOURCE_FIXED`, `CLOUD_COMPILED`, `STATICALLY_VALIDATED`; runtime `RUNTIME_DEVICE_TEST_REQUIRED` |
 | WLAN/BT/GPS/FM/connfem | Built-in connectivity stack | `CLOUD_COMPILED`; runtime `RUNTIME_DEVICE_TEST_REQUIRED` |
 | FPSGO | Built-in FPSGO v3 | `CLOUD_COMPILED`; runtime `RUNTIME_DEVICE_TEST_REQUIRED` |

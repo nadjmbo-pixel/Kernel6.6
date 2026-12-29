@@ -5,7 +5,7 @@
 **Target ROM reported by owner:** HyperOS 4 / Android 17 system with Android 12 MIUI 14 vendor base, build OS4.0.8.0.XBNMIXM  
 **Working branch:** `remediation/6.6-rosemary`  
 **Baseline commit at authoring:** `447e97301e023db496797458c867e82f6e02f170`  
-**Latest verified remediation build:** GitHub Actions run [52295852587](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52295852587), source `435ea0c`, build and static validation succeeded; compatibility remains **BLOCKED / NO-GO**.
+**Latest verified remediation build:** GitHub Actions run [52498979003](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52498979003) (run 16), source `ceee944`, build and static validation succeeded; compatibility remains **BLOCKED / NO-GO**. Verifier-only follow-up `4cc1c41` is locally self-tested 25/25 against run 16 artifacts (`ci-results` is force-pushed per run, so no run-17 artifacts were retained).
 
 > **Execution directive:** Start work immediately. Do not return a plan-only response. Inspect, clone/pin the references, compare source, implement safe source-level fixes, run tests, update reports, and launch cloud builds when justified. Work in small commits on this branch. Never flash, reboot, write a partition, or claim bootability based on compilation.
 
@@ -74,13 +74,14 @@ For each reference, record: URL, ref, immutable SHA, date, license/SPDX, relevan
 
 ## 2. Current verified state — do not redo completed work
 
-Run `52295852587` (commit `435ea0c`) succeeded with `build-status.txt=0`, `validation-status.txt=0`, 15 compatibility warnings, nine remediation patches applied, zero `.ko` outputs. It verified the touch pinctrl fix and the 18 stock-overlay fixup labels/nodes in the compiled DTB:
-- `mt6785.dtb`: 152,619 bytes; 655 nodes; 3,756 properties; 443 symbols; SHA-256 `5cd557ffa95033e6e05426c6232b572ba159fc0cecdcae9e82c4f092171878ff`
+Run 16 (`52498979003`, commit `ceee944`) succeeded with `build-status.txt=0`, `validation-status.txt=0`, 12 compatibility warnings, twelve remediation patches applied, zero `.ko` outputs. It verified the touch pinctrl fix, the 18 stock-overlay fixup labels/nodes, SCP DVFS supplies and TEE logging configs in the compiled artifacts:
+- `mt6785.dtb`: 153,136 bytes; 657 nodes; 3,770 properties; 445 symbols; SHA-256 `96865c0d168407edaa05438aa5500d8cecd4131c0354f8ac479d7a1a82e3fc00`
 - `/soc/i2c@11007000`: all seven stock pinctrl names and six `ts_*` states verified
-- all 49 stock overlay fixup labels resolve against the new base (the 18 previously missing labels are supplied by patch 0004)
-- `rosemary.dtbo` and `dtbo.img` unchanged from previous run (`15,985`/`18,432` bytes)
-- `Image.gz`: 19,559,131 bytes; SHA-256 `21fefd2c74802bf5a473ffbb0f7b61a237800af44e985f2b0eb4dfefbc9ab6a3`
-- verifier self-test (`python3 scripts/verify-artifacts.py --self-test <artifacts-dir>`) passes 18 fixtures (baseline + 17 negative/mutation)
+- all 49 stock overlay fixup labels resolve against the new base (the 18 previously missing labels are supplied by patch 0004); `scp_dvfs` carries the sshub regulators/supplies from patch 0005
+- `rosemary.dtbo` 15,985 bytes (SHA-256 `d9390f58317da170ee6b97ba6b41775a8ac6b039d227bd5fbe5df95c2b0c18ff`); `dtbo.img` 8,388,608 bytes zero-padded in the stock compact layout (`entries_offset=32`, entry offset 64, logical `total_size=16,049`; SHA-256 `5a3ee484c5791401c343c43dc7ba91ccf9c5005977c19181428a6d2cc04b4bfa`)
+- `Image.gz`: 19,560,952 bytes; SHA-256 `93b836ca614a70f7d8c1a0a40073a14810d1b54aaa2aa30de20236353e100781`
+- built `.config` has `CONFIG_MTK_GZ_LOG=y` and `CONFIG_MICROTRUST_TZ_LOG=y`; `System.map` has `trusty_gz_log_probe` and `get_gz_log_buffer`
+- verifier self-test (`python3 scripts/verify-artifacts.py --self-test <artifacts-dir>`) passes 25 fixtures (baseline + 24 negative/mutation) against run 16 artifacts
 
 Already implemented and cloud-compiled:
 - legacy `/dev/ion` compatibility driver (`CONFIG_MTK_ION_COMPAT=y`); compile/link/static validation only, runtime ABI not proven
@@ -88,6 +89,9 @@ Already implemented and cloud-compiled:
 - UDC zlib built-in with `-DZ_PREFIX`, avoiding duplicate `crc32`
 - stock MT6785 touch pinctrl states on i2c0
 - 18 stock-overlay fixup labels/nodes plus `i2c1`/`i2c8` (patch 0004)
+- SCP DVFS sshub regulators/supplies on `scp_dvfs` (patch 0005)
+- MTK GZ and Microtrust TZ logging configs (kernel patch 0005)
+- stock compact, 8 MiB-padded DTBO layout (kernel patch 0004)
 - guarded AnyKernel3 build script; packaging intentionally disabled
 
 Do not rewrite these fixes. Remaining secure page/2D_FR/TUI heaps and stock-overlay compatibles/collisions remain blocked/needs-device-test as documented in the reports. Audit current patch files and verifier before extending them.
@@ -119,11 +123,11 @@ Actions:
 ### P0-B. Reconcile DTB / DTBO with exact stock rosemary layout
 
 Known unresolved items:
-- 18 stock overlay fixup labels were missing in the new base at prior audit; re-check current tree and classify each as required/obsolete with evidence
+- 18 stock overlay fixup labels were missing in the new base at prior audit; patch 0004 now supplies them and all 49 stock overlay fixup labels resolve in run 16 DTB (remaining overlay compatible/collision gaps documented in `reports/DTB_DTBO_PARITY.md`)
 - stock overlay compatibles and nodes differ; several stock compatibles were missing from both new base and overlay, including camera, ADC, LCD bias, USB-C, NFC and sub-PMIC variants
 - display panel identity differs between current new overlay and stock reference; actual hardware panel remains unproven
-- current generated DTBO table is 18,432 bytes, not stock's 50,512-byte table, and is not padded to the stock 8 MiB DTBO partition
-- stock boot header is v2, page size 2048; stock kernel section is 16,670,459 bytes; latest Image.gz is about 19.56 MB and exceeds that kernel section by about 2.89 MB
+- patch `182917d` now packs the DTBO table in stock compact layout and pads it to 8 MiB; logical `total_size=16,049` (entry 15,985) is smaller than stock's 50,512-byte table and bootloader acceptance is unverified
+- stock boot header is v2, page size 2048; stock kernel section is 16,670,459 bytes; run 16 `Image.gz` is 19,560,952 bytes and exceeds that kernel section by 2,890,493 B (7,684,096 B headroom under 64 MiB with the stock ramdisk/DT table reference; repack/bootloader acceptance unverified)
 
 Actions:
 1. Re-run a machine-readable diff of stock base DTB, stock overlay, current base DTB and current overlay. Compare node paths, compatible lists, labels, fixups, target paths, phandles, properties, regulators, clocks, GPIOs, pinctrl, reserved memory and chosen/bootargs.

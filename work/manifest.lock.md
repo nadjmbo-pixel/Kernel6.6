@@ -60,10 +60,31 @@ authorizes flashing or device-side testing.
   (SHA-256 `bfb8d7d085aedb8f444084a92eca3c22042b36d935d64600022dd26fb94da1e0`,
   commit `435ea0c`) adds the 18 stock-overlay fixup labels/nodes and `i2c1`/
   `i2c8`/`i2c1_pins` to `mt6785.dtsi`; cloud run `52295852587` (9-patch set)
-  compile/link/validation succeeded with `build-status.txt=0`,
-  `validation-status.txt=0`, 15 compatibility warnings, and all 49 stock
-  overlay fixup labels resolving in the built `mt6785.dtb` (655 nodes,
-  3,756 properties, 443 symbols). `met_drv_v3` remains unintegrated.
+  compile/link/validation succeeded and all 49 stock overlay fixup labels
+  resolve in the built `mt6785.dtb`.
+  Remediation patch `kernel-6.6-0004-dtbo-stock-layout.patch`
+  (SHA-256 `e847e2a51bca710e36555b26435aa3858441e9fc0c8f2490f8f9ab967b4dbdbc`)
+  packs `dtbo.img` with the stock compact layout (`entries_offset=32`,
+  first DT offset 64, page size 2048) and zero-padding to the 8 MiB DTBO
+  partition; verified in runs 14/15/16.
+  Remediation patch `device-modules-0005-mt6785-scp-dvfs-supplies.patch`
+  (SHA-256 `70e14ae7bd43e9fd75514f960d76e255bed6836a486a6b8022573ea17882ad95`)
+  adds `mt6359p_vcore_sshub_reg`/`mt6359p_vsram_others_sshub_ldo` and wires
+  `pmic`, `dvfsrc-vscp-supply`, `sshub-vcore-supply` and
+  `sshub-vsram-supply` on `scp_dvfs`; built run 15/16 `mt6785.dtb` is
+  153,136 B (657 nodes, 3,770 properties, 445 symbols,
+  SHA-256 `96865c0d168407edaa05438aa5500d8cecd4131c0354f8ac479d7a1a82e3fc00`).
+  Remediation patch `kernel-6.6-0005-enable-mtk-tee-logs.patch`
+  (SHA-256 `95103d016bbe1d353d028643054d397e3b9ec830f2f8b1d15efde3c41a05d00c`)
+  enables `CONFIG_MTK_GZ_LOG=y` and `CONFIG_MICROTRUST_TZ_LOG=y` in
+  `rosemary_66_defconfig`; built run 16 `.config` contains both options and
+  `System.map` contains `trusty_gz_log_probe`/`get_gz_log_buffer` plus the
+  existing Microtrust TEE log path. Latest full cloud verification is run 16
+  (`https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52498979003`,
+  commit `ceee944`): 12 remediation patches applied, `build-status.txt=0`,
+  `validation-status.txt=0`, 12 compatibility warnings, and 0 `.ko` files.
+  Verifier-only follow-up `4cc1c41` adds the `trusty_gz_log_probe` `System.map`
+  check and passes local `--self-test` 25/25 fixtures against run 16 artifacts. `met_drv_v3` remains unintegrated.
 - Kernel `drivers/Kconfig` sources `drivers/kernelsu/Kconfig` and
   `drivers/Makefile` adds `obj-$(CONFIG_KSU) += kernelsu/`.
 - `rosemary_66_defconfig` enables `CONFIG_KSU=y`, `CONFIG_LTO_CLANG_THIN=y`,
@@ -107,6 +128,17 @@ behavior, API evolution, license terms and limitations.
 | Xiaomi MI memory/UFS example | https://github.com/projects-nexus/nexus_kernel_xiaomi_sm8250 commit ref | `d26c193dcd97812a9a565ac40fe5092cc9a18fbf` | author/committer 2023-07-22T07:31:35+00:00 | `COPYING`: GPL-2.0 WITH Linux-syscall-note; inspected files carry GPL-2.0 SPDX and `mv.c`/memory-state file preserve Google GPL notices | `drivers/misc/mi-memory/{mem_interface.c,mi_dram_info.c,mi_memory_sysfs.c,mi_ufs_info.c,mv.c,mv.h}` and Makefile/Kconfig | `work/upstream/references/nexus_kernel_xiaomi_sm8250` | **Comparison only, NOT adapted or copied.** Qualcomm SM8250 code; used only to understand possible diagnostic/interface intent. No fake exports or stubs were created for the five missing symbols |
 | rosemary device tree/config | https://github.com/xiaomi-mt6785-dev/android_device_xiaomi_rosemary branch `lineage-24.0` | `ebc22a8b6b6035477b928db23b1d42542781317f` | author 2022-10-31T18:07:07+01:00; committer 2026-11-21T04:16:44+01:00 | Source headers carry `SPDX-License-Identifier: Apache-2.0`; no top-level `LICENSE` file in this checkout | `BoardConfig.mk` (boot v2, `BOARD_BOOTIMAGE_PARTITION_SIZE := 67108864`, `BOARD_DTBOIMG_PARTITION_SIZE := 8388608`, `BOARD_KERNEL_PAGESIZE := 2048`, `BOARD_KERNEL_SEPARATED_DTBO := true`), `AndroidProducts.mk`, `configs/` (audio, NFC, seccomp, keylayout) | `work/upstream/references/android_device_xiaomi_rosemary` | **Comparison only.** Lineage device configuration is not proof of the owner's HyperOS hardware/firmware contract |
 | rosemary proprietary vendor metadata | https://github.com/xiaomi-mt6785-dev/proprietary_vendor_xiaomi_rosemary branch `lineage-24.0` | `c9ac48f57ae7992c5d9f2ca6cc114557d7c54dac` | author 2026-11-10T22:37:07+01:00; committer 2026-11-26T20:03:41+01:00 | **No license file and no SPDX grant found** in the pinned checkout; proprietary blobs are not redistributable | `Android.bp`, `Android.mk`, `BoardConfigVendor.mk`, `rosemary-vendor.mk` (metadata/manifests only) | `work/upstream/references/proprietary_vendor_xiaomi_rosemary` | **Reference metadata only.** No proprietary blob was copied, committed or redistributed; not used as code source |
+
+## Latest remediation patch checksums (cloud-applied daemon source of truth)
+
+The cloud runner logs all applied patch SHA-256 values in
+`latest/remediation-patches.sha256`; the 12 reviewed patches are those under
+`scripts/patches/` listed in `scripts/apply-remediation-patches.sh`. The
+latest full successful run is
+`https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52498979003`
+(`ceee944`) with `build-status.txt=0`, `validation-status.txt=0`, 12
+compatibility warnings and 0 `.ko` files. Verifier-only follow-up `4cc1c41`
+passes the 25-fixture `--self-test` against run 16 artifacts.
 
 **Important:** Commit SHAs identify source snapshots only. If any future
 change copies or adapts code from a reference, re-check the license file and

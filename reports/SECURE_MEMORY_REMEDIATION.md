@@ -1,9 +1,9 @@
 # Secure memory remediation — ION, DMA-BUF heaps, SSMR and TEE
 
 **Branch:** `remediation/6.6-rosemary`  
-**Latest cloud-verified source:** `435ea0c` (project commit `435ea0cbf6caebafeae54bfb5061bfbd7f86274f`), GitHub Actions run [52295852587](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52295852587)  
-**Evidence sources:** owner's stock ROM (`work/rom/pixeldrain/stock-kernel.config`, `/tmp/opencode/mt6785_419.dts`, `/tmp/opencode/stock_base.dtb`, `/tmp/opencode/stock_overlay.dtb`), pinned 6.6 source and device modules, seven pinned read-only references in `work/manifest.lock.md`, and run `52295852587` artifacts/validation.  
-**Source links:** [ION patch](https://github.com/nadjmbo-pixel/Kernel6.6/blob/435ea0c/scripts/patches/device-modules-0001-mtk-ion-compat.patch), [config patch](https://github.com/nadjmbo-pixel/Kernel6.6/blob/435ea0c/scripts/patches/kernel-6.6-0001-enable-mtk-ion-compat.patch), [6.6 `mt6785.dtsi`](https://github.com/nadjmbo-pixel/Kernel6.6/blob/435ea0c/work/upstream/device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi), [6.6 trusted_mem](https://github.com/nadjmbo-pixel/Kernel6.6/tree/435ea0c/work/upstream/device-modules/drivers/misc/mediatek/trusted_mem), [Realme MT6785 `f957aea`](https://github.com/realme-mt6785-devs/android_kernel_realme_mt6785/tree/f957aea259276cf05288ffa13dc3167dd5f2183d/drivers/misc/mediatek/trusted_mem), [Motorola `4cbe43f`](https://github.com/MotorolaMobilityLLC/kernel-mtk/tree/4cbe43fe20dc19b9c5218553468efb3b868567c5/drivers/dma-buf/heaps), [rosemary 4.19 `73e4193`](https://github.com/ramabondanp/kernel_xiaomi_rosemary/tree/73e4193336fa468af3e3952fb933fb2bbd1e5943/arch/arm64/boot/dts/mediatek).  
+**Latest cloud-verified source:** `ceee944` (project commit `ceee944c648e579be68a46fd313ce757e3a4e845`), GitHub Actions run [https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52498979003](https://github.com/nadjmbo-pixel/Kernel6.6/actions/runs/52498979003); verifier-only follow-up `4cc1c41` is locally self-tested 25/25 against run 16 artifacts  
+**Evidence sources:** owner's stock ROM (`work/rom/pixeldrain/stock-kernel.config`, `/tmp/opencode/mt6785_419.dts`, `/tmp/opencode/stock_base.dtb`, `/tmp/opencode/stock_overlay.dtb`), pinned 6.6 source and device modules, seven pinned read-only references in `work/manifest.lock.md`, and run 16 artifacts/validation (commit `ceee944`, which verified the TEE log configs).  
+**Source links:** [ION patch](https://github.com/nadjmbo-pixel/Kernel6.6/blob/4cc1c41/scripts/patches/device-modules-0001-mtk-ion-compat.patch), [config patch](https://github.com/nadjmbo-pixel/Kernel6.6/blob/4cc1c41/scripts/patches/kernel-6.6-0001-enable-mtk-ion-compat.patch), [TEE log config patch](https://github.com/nadjmbo-pixel/Kernel6.6/blob/4cc1c41/scripts/patches/kernel-6.6-0005-enable-mtk-tee-logs.patch), [6.6 `mt6785.dtsi`](https://github.com/nadjmbo-pixel/Kernel6.6/blob/4cc1c41/work/upstream/device-modules/arch/arm64/boot/dts/mediatek/mt6785.dtsi), [6.6 trusted_mem](https://github.com/nadjmbo-pixel/Kernel6.6/tree/4cc1c41/work/upstream/device-modules/drivers/misc/mediatek/trusted_mem), [Realme MT6785 `f957aea`](https://github.com/realme-mt6785-devs/android_kernel_realme_mt6785/tree/f957aea259276cf05288ffa13dc3167dd5f2183d/drivers/misc/mediatek/trusted_mem), [Motorola `4cbe43f`](https://github.com/MotorolaMobilityLLC/kernel-mtk/tree/4cbe43fe20dc19b9c5218553468efb3b868567c5/drivers/dma-buf/heaps), [rosemary 4.19 `73e4193`](https://github.com/ramabondanp/kernel_xiaomi_rosemary/tree/73e4193336fa468af3e3952fb933fb2bbd1e5943/arch/arm64/boot/dts/mediatek).  
 **Verdict:** legacy `/dev/ion` source compatibility is implemented, cloud-compiled and statically validated; runtime compatibility is **NEEDS_DEVICE_TEST**. Page-based secure heaps, `ssheap`, 2D_FR, TUI and several secure operations remain **BLOCKED_BY_MISSING_FIRMWARE_OR_EVIDENCE**. Overall compatibility remains **BLOCKED / NO-GO**.
 
 Status labels: `SOURCE_FIXED`, `CLOUD_COMPILED`, `STATICALLY_VALIDATED`, `RUNTIME_DEVICE_TEST_REQUIRED`, `BLOCKED_BY_MISSING_FIRMWARE_OR_EVIDENCE`.
@@ -86,7 +86,9 @@ CONFIG_MICROTRUST_TEE_VERSION="400"
 CONFIG_MTK_TEE_GP_SUPPORT=y
 ```
 
-Run `52295852587` validation confirms those options in built `.config`, and
+Run 16 validation confirms those options in built `.config`, plus
+`CONFIG_MTK_GZ_LOG=y` and `CONFIG_MICROTRUST_TZ_LOG=y` added by patch
+`kernel-6.6-0005-enable-mtk-tee-logs.patch` (verified in run 16), and
 reports `# CONFIG_MTK_CAM_SECURITY_SUPPORT is not set` and
 `# CONFIG_MICROTRUST_TUI_DRIVER is not set`.
 
@@ -96,7 +98,8 @@ contains:
 - `ssmr_cma_mem: ssmr-reserved-cma_memory` with `compatible = "shared-dma-pool"`,
   `reusable`, size `0x10000000`, alignment `0x1000000`, and
   `alloc-ranges = <0 0 0 0xffffffff>` (a valid 6.6 property, unlike stock's
-  singular `alloc-range`). New DTB phandle resolves to `0x35`.
+  singular `alloc-range`). Current run 16 DTB phandle resolves to `0x39`
+  (shifted from `0x35` by added SCP/regulator nodes).
 - `ssmr` with `compatible = "mediatek,trusted_mem"`, `memory-region = <&ssmr_cma_mem>`.
 - `/memory-ssmr-features` with the stock sizes plus extra
   `svp-page-based-size = <0 0x10000000>` and
@@ -120,7 +123,7 @@ No `ssheap` platform node exists in the new base DTB or in the stock base DTB.
 
 ## 2. Heap-by-heap trace and decision
 
-Registered heaps in run `52295852587` artifacts (from verifier output):
+Registered heaps in run 16 artifacts (from verifier output):
 
 - DT heaps: `mtk_prot_region`, `mtk_prot_region-aligned`, `mtk_svp_page-uncached`,
   `mtk_svp_region`, `mtk_svp_region-aligned`, `mtk_tui_region`,
@@ -148,8 +151,8 @@ Registered heaps in run `52295852587` artifacts (from verifier output):
 `device-modules-0001-mtk-ion-compat.patch` (SHA-256
 `0dfeef5c1a58071363b9f7bd33dd3b6bcfe48a7e6445e53dfb42ae935fa3b3f6`) adds
 `mtk_ion_compat.c`, Kconfig `CONFIG_MTK_ION_COMPAT`, Makefile wiring and
-`rosemary_66_defconfig` enablement. Cloud run `52295852587` applied the patch
-and validation confirmed the marker `mtk_ion_compat: legacy /dev/ion ABI` in
+`rosemary_66_defconfig` enablement. Cloud run 16 applies the patch
+and validation confirms the marker `mtk_ion_compat: legacy /dev/ion ABI` in
 `Image.gz`/`Image`.
 
 Mapping and behavior (verified in source/patch and validation output):
@@ -184,6 +187,39 @@ Mapping and behavior (verified in source/patch and validation output):
   - `USE_PA` cache sync.
 
 Security settings were not weakened and warnings were not removed.
+
+## 2.2 TEE / GenieZone logging parity (run 16)
+
+Stock config enabled `CONFIG_MTK_GZ_LOG=y`, `CONFIG_MICROTRUST_TZ_LOG=y` and
+`CONFIG_MICROTRUST_TZ_DRIVER_MTK_BOOTPROF=y`; the 6.6 config already had
+`CONFIG_TEE=y`, `CONFIG_MICROTRUST_TEE_SUPPORT=y` (version 400),
+`CONFIG_MTK_ENABLE_GENIEZONE=y`, `CONFIG_GZ_MAIN/GZ_VIRTIO/GZ_VIRTIO_IPC/GZ_IRQ/GZ_KREE/GZ_TZ_SYSTEM=y`,
+`CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=y` and `CONFIG_MTK_TEE_GP_SUPPORT=y`, but
+left the two logging options off. Source audit found:
+
+- `drivers/misc/mediatek/geniezone/gz-trusty/gz-log.c` matches
+  `android,trusty-gz-log-v1`, dynamically allocates `TRUSTY_LOG_SIZE` when no
+  `mediatek,gz-log` reserved memory is present (stock base DTB has none), and
+  probes gracefully through `arch_initcall(trusty_gz_log_init)`;
+- Microtrust `drivers/tee/teei/400/tz_driver/tz_log.c` already compiled into
+  `isee.o`; `CONFIG_MICROTRUST_TZ_LOG` starts the `teei_log_task` kthread path
+  in `teei_client_main.c` (stock parity);
+- `CONFIG_MICROTRUST_TZ_DRIVER_MTK_BOOTPROF` depends on `MTPROF`, which is
+  disabled in the 6.6 defconfig, so it was not forced.
+
+Patch `kernel-6.6-0005-enable-mtk-tee-logs.patch` (SHA-256
+`95103d016bbe1d353d028643054d397e3b9ec830f2f8b1d15efde3c41a05d00c`, commit
+`ceee944`) enables `CONFIG_MTK_GZ_LOG=y` and `CONFIG_MICROTRUST_TZ_LOG=y` in
+`rosemary_66_defconfig`. Run 16 built `.config` contains both
+options; `System.map` contains `trusty_gz_log_probe`, `get_gz_log_buffer`,
+`trusty_gz_log_driver`, `gz_log_open/read/poll` and the Microtrust
+`tz_log_probe` symbols. `scripts/verify-artifacts.py` now requires both config
+options and the `trusty_gz_log_probe` symbol, with negative fixtures
+`config-missing-mtk-gz-log`, `config-missing-microtrust-tz-log`, and
+`system-map-missing-gz-log-probe`. Runtime TEE/GZ logging and TEE firmware
+protocol compatibility remain
+`RUNTIME_DEVICE_TEST_REQUIRED`; no TEE registers/commands or reserved-memory
+sizes were invented.
 
 ## 3. End-to-end allocation trace (what is proven vs not)
 
@@ -246,7 +282,7 @@ Security settings were not weakened and warnings were not removed.
    property has no parser in pinned 4.19/6.6 `drivers/of` or `memory-ssmr`
    sources, and no evidence justifies narrowing the 6.6 window without
    runtime proof.
-4. Run `scripts/verify-artifacts.py` with its self-test (18 fixtures) after
+4. Run `scripts/verify-artifacts.py` with its self-test (25 fixtures) after
    artifact changes; keep the missing-heap/backing and TUI/CAM warnings visible
    in validation output. These remaining compatibility warnings are the
    documented reasons the verdict stays **BLOCKED / NO-GO**, not green lights.
