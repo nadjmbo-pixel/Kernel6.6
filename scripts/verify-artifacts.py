@@ -353,9 +353,321 @@ def align_up(value: int, alignment: int) -> int:
     return (value + alignment - 1) // alignment * alignment
 
 
+ARTIFACT_LAYOUT = {
+    "arch/arm64/boot/Image.gz": "Image.gz",
+    "arch/arm64/boot/Image": "Image",
+    "System.map": "System.map",
+    ".config": ".config",
+    "kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/mt6785.dtb": "mt6785.dtb",
+    "kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/rosemary.dtbo": "rosemary.dtbo",
+    "dtbo.img": "dtbo.img",
+}
+
+
+def self_test(artifacts_dir: Path) -> int:
+    """Run positive and negative fixture tests against exported artifacts.
+
+    The fixtures are created in temporary directories outside the repository
+    so that the patched-source checks are intentionally skipped and only the
+    artifact/config/FDT/DTBO validation paths are exercised.
+    """
+    import os
+    import random
+    import subprocess
+    import tempfile
+
+    artifacts_dir = artifacts_dir.resolve()
+    if not artifacts_dir.is_dir():
+        fail(f"self-test artifacts directory does not exist: {artifacts_dir}")
+    script = Path(__file__).resolve()
+    missing_inputs = [
+        name for name in ARTIFACT_LAYOUT.values()
+        if not (artifacts_dir / name).is_file()
+    ]
+    if missing_inputs:
+        fail(f"self-test artifacts directory lacks flat artifacts: {missing_inputs}")
+    original = {
+        rel: (artifacts_dir / name).read_bytes()
+        for rel, name in ARTIFACT_LAYOUT.items()
+    }
+    image_rel = "arch/arm64/boot/Image"
+    image_gz_rel = "arch/arm64/boot/Image.gz"
+    config_rel = ".config"
+    dtb_rel = "kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/mt6785.dtb"
+    dtbo_rel = "kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/rosemary.dtbo"
+    dtbo_img_rel = "dtbo.img"
+
+    def recompress_image(image_bytes: bytes) -> bytes:
+        return gzip.compress(image_bytes, compresslevel=6, mtime=0)
+
+    def mutate_replace(rel: str, old: bytes, new: bytes) -> bytes:
+        data = original[rel]
+        if len(old) != len(new) or old not in data:
+            fail(f"self-test mutation setup error on {rel}: {old!r} -> {new!r}")
+        return data.replace(old, new)
+
+    def run_case(
+        name: str,
+        *,
+        mutations: dict[str, bytes] | None = None,
+        status: str = "0",
+        expect_rc: int,
+        must_contain: tuple[str, ...] = (),
+        must_not_contain: tuple[str, ...] = (),
+    ) -> str:
+        with tempfile.TemporaryDirectory(prefix="verify-fixture-") as td:
+            root = Path(td)
+            out = root / "out"
+            for rel in ARTIFACT_LAYOUT:
+                dest = out / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                data = (mutations or {}).get(rel)
+                if data is None:
+                    os.symlink(artifacts_dir / ARTIFACT_LAYOUT[rel], dest)
+                else:
+                    dest.write_bytes(data)
+            status_file = root / "build-status.txt"
+            status_file.write_text(status + "\n", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(script), str(out), str(status_file)],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            output = proc.stdout + proc.stderr
+            failed = False
+            reasons: list[str] = []
+            if proc.returncode != expect_rc:
+                failed = True
+                reasons.append(
+                    f"exit code {proc.returncode} != expected {expect_rc}"
+                )
+            for needle in must_contain:
+                if needle not in output:
+                    failed = True
+                    reasons.append(f"missing expected output {needle!r}")
+            for needle in must_not_contain:
+                if needle in output:
+                    failed = True
+                    reasons.append(f"unexpected output {needle!r}")
+            if failed:
+                print(f"SELFTEST FAIL {name}: {'; '.join(reasons)}")
+                print("---- verifier output tail ----")
+                print("\n".join(output.splitlines()[-30:]))
+                fail(f"self-test fixture {name!r} failed")
+            print(f"SELFTEST PASS {name}")
+            return output
+
+    positive = run_case(
+        "baseline-current-artifacts",
+        expect_rc=0,
+        must_contain=(
+            "STATIC VALIDATION PASSED",
+            "COMPAT-WARN: stock DTBO adds i2c0/touch@0",
+            "COMPAT-WARN: stock DTBO overwrites goodix-gtx8@5d compatible",
+            "COMPAT-WARN: stock DTBO overwrites i2c0 pinctrl states",
+            "COMPAT-WARN: DMA heap names referenced by stock vendor gralloc",
+            "COMPAT-WARN: dtbo.img total_size=",
+            "COMPAT-WARN: new Image.gz",
+            "mtk_svp_page-uncached is registered from DT",
+            "all 18 stock DTBO fixup labels resolve",
+        ),
+    )
+    if "Compatibility warnings: 15" not in positive:
+        fail("self-test baseline warning count changed from the audited run-12 value (15)")
+
+    run_case(
+        "nonzero-build-status-skips-validation",
+        status="1",
+        expect_rc=0,
+        must_contain=("Build did not succeed; static artifact validation skipped.",),
+    )
+
+    with tempfile.TemporaryDirectory(prefix="verify-fixture-missing-") as td:
+        root = Path(td)
+        out = root / "out"
+        for rel in ARTIFACT_LAYOUT:
+            if rel == image_gz_rel:
+                continue
+            dest = out / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(artifacts_dir / ARTIFACT_LAYOUT[rel], dest)
+        status_file = root / "status"
+        status_file.write_text("0\n", encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(script), str(out), str(status_file)],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode == 0 or "missing required artifact" not in proc.stdout + proc.stderr:
+            fail("self-test missing-Image.gz fixture did not fail closed")
+        print("SELFTEST PASS missing-required-artifact")
+
+    run_case(
+        "bad-gzip-Image-gz",
+        mutations={image_gz_rel: b"not-a-gzip-image"},
+        expect_rc=1,
+        must_contain=("Image.gz is not gzip",),
+    )
+    run_case(
+        "image-gz-Image-mismatch",
+        mutations={image_rel: original[image_rel] + b"\x00"},
+        expect_rc=1,
+        must_contain=("does not decompress byte-for-byte to Image",),
+    )
+    bad_config = original[config_rel].replace(b"CONFIG_MTK_ION_COMPAT=y\n", b"")
+    if bad_config == original[config_rel]:
+        fail("self-test setup: CONFIG_MTK_ION_COMPAT=y not present in .config")
+    run_case(
+        "config-missing-required-option",
+        mutations={config_rel: bad_config},
+        expect_rc=1,
+        must_contain=("expected config option missing: CONFIG_MTK_ION_COMPAT=y",),
+    )
+    run_case(
+        "config-debug-info-btf-enabled",
+        mutations={config_rel: original[config_rel] + b"CONFIG_DEBUG_INFO_BTF=y\n"},
+        expect_rc=1,
+        must_contain=("CONFIG_DEBUG_INFO_BTF is still enabled",),
+    )
+
+    ion_marker = b"mtk_ion_compat: legacy /dev/ion ABI"
+    udc_marker = b"udc lib init"
+    image_without_ion = original[image_rel].replace(ion_marker, b"X" * len(ion_marker))
+    if image_without_ion == original[image_rel]:
+        fail("self-test setup: ION marker not present in Image")
+    run_case(
+        "image-missing-ion-compat-marker",
+        mutations={
+            image_rel: image_without_ion,
+            image_gz_rel: recompress_image(image_without_ion),
+        },
+        expect_rc=1,
+        must_contain=("Image does not contain the mtk_ion_compat marker string",),
+    )
+    image_without_udc = original[image_rel].replace(udc_marker, b"X" * len(udc_marker))
+    if image_without_udc == original[image_rel]:
+        fail("self-test setup: UDC marker not present in Image")
+    run_case(
+        "image-missing-udc-zlib-marker",
+        mutations={
+            image_rel: image_without_udc,
+            image_gz_rel: recompress_image(image_without_udc),
+        },
+        expect_rc=1,
+        must_contain=("Image does not contain the MTK UDC zlib marker string",),
+    )
+    run_case(
+        "dtb-root-compatible-missing-stock-string",
+        mutations={dtb_rel: mutate_replace(dtb_rel, b"mediatek,MT6785", b"mediatek,MT6786")},
+        expect_rc=1,
+        must_contain=("lacks stock string 'mediatek,MT6785'",),
+    )
+    run_case(
+        "dtb-touch-pinctrl-state-mismatch",
+        mutations={dtb_rel: mutate_replace(dtb_rel, b"ts_int_active", b"ts_int_activa")},
+        expect_rc=1,
+        must_contain=("i2c0 pinctrl-names does not match stock touch states",),
+    )
+    run_case(
+        "dtb-missing-stock-overlay-fixup-label",
+        mutations={dtb_rel: mutate_replace(dtb_rel, b"i2c1\x00", b"i2cX\x00")},
+        expect_rc=1,
+        must_contain=("stock overlay target labels absent from new base",),
+    )
+    run_case(
+        "dtb-missing-dma-heap-name-warning",
+        mutations={
+            dtb_rel: mutate_replace(
+                dtb_rel,
+                b"mtk_wfd_region-aligned",
+                b"mtk_wfd_region-aligxxx",
+            )
+        },
+        expect_rc=0,
+        must_contain=(
+            "DMA heap names referenced by stock vendor gralloc or 6.6 kernel drivers "
+            "but not registered by current DT/config: ['mtk_2d_fr_region', "
+            "'mtk_2d_fr_region-aligned', 'mtk_prot_page-uncached', "
+            "'mtk_wfd_page-uncached', 'mtk_wfd_region-aligned']",
+        ),
+    )
+    baseline_dup_warn = (
+        "COMPAT-WARN: stock DTBO adds i2c0/touch@0 "
+        "(focaltech,fts, reg 0x38) next to base i2c0/touchscreen@38"
+    )
+    if baseline_dup_warn not in positive:
+        fail("self-test setup: duplicate-touch warning missing from baseline")
+    run_case(
+        "dtb-touch-duplicate-warning-removed-when-base-client-absent",
+        mutations={dtb_rel: mutate_replace(dtb_rel, b"touchscreen@38", b"touchscreen@39")},
+        expect_rc=0,
+        must_not_contain=(baseline_dup_warn,),
+    )
+    run_case(
+        "overlay-missing-fixup-label",
+        mutations={
+            dtbo_rel: mutate_replace(dtbo_rel, b"pd_adapter", b"pd_adaptXr")
+        },
+        expect_rc=1,
+        must_contain=("overlay fixup labels missing from base /__symbols__",),
+    )
+    run_case(
+        "overlay-without-root-fragments",
+        mutations={dtbo_rel: original[dtb_rel]},
+        expect_rc=1,
+        must_contain=("rosemary.dtbo has no root-level fragment nodes",),
+    )
+    run_case(
+        "dtbo-img-bad-table-magic",
+        mutations={
+            dtbo_img_rel: b"\x00\x00\x00\x00" + original[dtbo_img_rel][4:]
+        },
+        expect_rc=1,
+        must_contain=("dtbo.img: bad DT table magic",),
+    )
+    run_case(
+        "dtbo-img-missing-rosemary-dtbo-entry",
+        mutations={
+            dtbo_rel: mutate_replace(dtbo_rel, b"xiaomi-touch", b"xiaomi-toucX")
+        },
+        expect_rc=1,
+        must_contain=("dtbo.img does not contain rosemary.dtbo",),
+    )
+
+    # Boot-fit overflow: append incompressible data so Image.gz exceeds the
+    # 64 MiB boot partition arithmetic (current headroom is ~7.3 MiB).
+    rng = random.Random(1234)
+    overflow_suffix = rng.randbytes(9 * 1024 * 1024)
+    overflow_image = original[image_rel] + overflow_suffix
+    run_case(
+        "boot-fit-overflow",
+        mutations={
+            image_rel: overflow_image,
+            image_gz_rel: gzip.compress(
+                overflow_image, compresslevel=1, mtime=0
+            ),
+        },
+        expect_rc=1,
+        must_contain=("does not fit 64 MiB boot partition",),
+    )
+
+    print("SELFTEST PASSED (18 fixtures; baseline + 17 negative/mutation checks)")
+    return 0
+
+
 def main() -> int:
+    if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
+        return self_test(Path(sys.argv[2]))
     if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <out-dir> <build-status-file>", file=sys.stderr)
+        print(
+            f"Usage: {sys.argv[0]} <out-dir> <build-status-file>\n"
+            f"       {sys.argv[0]} --self-test <flat-artifacts-dir>",
+            file=sys.stderr,
+        )
         return 2
     out = Path(sys.argv[1]).resolve()
     status_file = Path(sys.argv[2])
