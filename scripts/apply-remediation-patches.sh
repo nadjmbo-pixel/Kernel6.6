@@ -123,6 +123,17 @@ grep -q '^obj-y += udc_lib.o$' "${MTK}/udc/Kbuild"
 grep -q '^obj-m += udc_lib.o$' "${MTK}/udc/Kbuild"
 grep -q '^[[:space:]]*-DZ_PREFIX$' "${MTK}/udc/Kbuild"
 grep -q '^drivers-y += mediatek_modules/udc/$' "${KERN}/Makefile"
+grep -q 'else if (crtc_id == 2 && tmp_client)' \
+  "${DEV}/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_sec.c"
+if ! awk '
+  /^[[:space:]]*fpc_tee@0 \{/ { in_fpc = 1 }
+  in_fpc && /^[[:space:]]*pinctrl-names = "fpsensor_fpc_rst_low", "fpsensor_fpc_rst_high";/ { found = 1 }
+  in_fpc && /^[[:space:]]*\};/ { in_fpc = 0 }
+  END { exit found ? 0 : 1 }
+' "${DEV}/arch/arm64/boot/dts/mediatek/mt6785.dtsi"; then
+  echo "ERROR: mt6785.dtsi fpc_tee@0 node lacks fpsensor_fpc_rst pinctrl states" >&2
+  exit 1
+fi
 
 echo "==> Remediation patches verified:"
 printf '    %s\n' \

@@ -1,0 +1,14 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6785.dtsi b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+index d3a0197..bf02698 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6785.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6785.dtsi
+@@ -4431,6 +4431,9 @@
+ 			netlink-event = <31>;
+ 			VFP-supply = <&mt6360_ldo1>;
+ 			power-type = <1>;
++			pinctrl-names = "fpsensor_fpc_rst_low", "fpsensor_fpc_rst_high";
++			pinctrl-0 = <&fpsensor_fpc_rst_low>;
++			pinctrl-1 = <&fpsensor_fpc_rst_high>;
+ 			status = "okay";
+ 		};
+ 	};

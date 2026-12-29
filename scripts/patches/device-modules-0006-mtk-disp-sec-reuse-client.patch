@@ -1,0 +1,16 @@
+diff --git a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_sec.c b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_sec.c
+index 963a09c..41041d5 100644
+--- a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_sec.c
++++ b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_sec.c
+@@ -468,6 +468,11 @@ static void mtk_crtc_init_gce_sec_obj(struct drm_device *drm_dev, struct device
+ 	if (index < 0) {
+ 		mtk_crtc->gce_obj.client[i] = NULL;
+ 		DDPPR_ERR("get index failed\n");
++	} else if (crtc_id == 2 && tmp_client) {
++		/* MT6785 shares GCE secure channel 9 between CRTC1 and CRTC2;
++		 * reuse CRTC1's client instead of re-requesting a busy channel.
++		 */
++		mtk_crtc->gce_obj.client[i] = tmp_client;
+ 	} else {
+ 		mtk_crtc->gce_obj.client[i] =
+ 			cmdq_mbox_create(dev, index);
