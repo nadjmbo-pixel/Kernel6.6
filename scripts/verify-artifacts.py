@@ -398,6 +398,7 @@ def self_test(artifacts_dir: Path) -> int:
     image_rel = "arch/arm64/boot/Image"
     image_gz_rel = "arch/arm64/boot/Image.gz"
     config_rel = ".config"
+    system_map_rel = "System.map"
     dtb_rel = "kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/mt6785.dtb"
     dtbo_rel = "kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/rosemary.dtbo"
     dtbo_img_rel = "dtbo.img"
@@ -479,6 +480,7 @@ def self_test(artifacts_dir: Path) -> int:
             "mtk_svp_page-uncached is registered from DT",
             "all 18 stock DTBO fixup labels resolve",
             "mt6785.dtb scp_dvfs references stock sshub vcore/vsram regulators",
+            "OK   System.map contains trusty_gz_log_probe",
         ),
         must_not_contain=("COMPAT-WARN: dtbo.img",),
     )
@@ -556,6 +558,20 @@ def self_test(artifacts_dir: Path) -> int:
         mutations={config_rel: bad_tz_config},
         expect_rc=1,
         must_contain=("expected config option missing: CONFIG_MICROTRUST_TZ_LOG=y",),
+    )
+    system_map_without_probe = original[system_map_rel].replace(
+        b" trusty_gz_log_probe\n", b" trusty_gz_log_probX\n"
+    )
+    if system_map_without_probe == original[system_map_rel]:
+        fail("self-test setup: trusty_gz_log_probe symbol not present in System.map")
+    run_case(
+        "system-map-missing-gz-log-probe",
+        mutations={system_map_rel: system_map_without_probe},
+        expect_rc=1,
+        must_contain=(
+            "System.map lacks trusty_gz_log_probe; "
+            "CONFIG_MTK_GZ_LOG=y is set but gz-log driver was not linked",
+        ),
     )
     run_case(
         "config-debug-info-btf-enabled",
@@ -727,7 +743,7 @@ def self_test(artifacts_dir: Path) -> int:
         must_contain=("does not fit 64 MiB boot partition",),
     )
 
-    print("SELFTEST PASSED (24 fixtures; baseline + 23 negative/mutation checks)")
+    print("SELFTEST PASSED (25 fixtures; baseline + 24 negative/mutation checks)")
     return 0
 
 
@@ -772,7 +788,13 @@ def main() -> int:
     print(f"Kernel banner at offset 0x{start:x}:", image[start:end].decode("utf-8", "replace"))
     print("OK   Image.gz decompresses to Image and carries ARM64/Linux 6.6 markers")
 
-    check_required(out / "System.map")
+    system_map_text = check_required(out / "System.map").decode("utf-8", "replace")
+    if " trusty_gz_log_probe\n" not in system_map_text:
+        fail(
+            "System.map lacks trusty_gz_log_probe; "
+            "CONFIG_MTK_GZ_LOG=y is set but gz-log driver was not linked"
+        )
+    print("OK   System.map contains trusty_gz_log_probe (CONFIG_MTK_GZ_LOG=y linked)")
     if (out / "Module.symvers").is_file():
         check_required(out / "Module.symvers")
     else:
